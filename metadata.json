@@ -1,0 +1,6 @@
+{
+  "name": "HackArena",
+  "description": "International multilingual hackathon platform with paid registrations, team submissions, judging, organizer finance, and admin console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

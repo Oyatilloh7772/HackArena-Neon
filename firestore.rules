@@ -1,0 +1,390 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'naaaan7772@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasRole(role) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'language', 'country', 'bio', 'githubUrl', 'skills', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 254)
+        && isValidString(data.displayName, 1, 120)
+        && isOptionalString(data, 'photoURL', 500)
+        && data.role in ['USER', 'PARTICIPANT', 'ORGANIZER', 'JUDGE', 'ADMIN', 'SUPER_ADMIN']
+        && data.status in ['ACTIVE', 'SUSPENDED', 'BANNED']
+        && data.language in ['en', 'ru', 'uz']
+        && isOptionalString(data, 'country', 80)
+        && isOptionalString(data, 'bio', 500)
+        && isOptionalString(data, 'githubUrl', 300)
+        && (!( 'skills' in data ) || (data.skills is list && data.skills.size() <= 15 && (data.skills.size() == 0 || data.skills[0] is string)))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidHackathon(data) {
+      return data.keys().hasAll(['slug', 'title', 'category', 'organizerId', 'organizerName', 'status', 'currency', 'feeIndividualMinor', 'feeTeamMinor', 'prizePoolMinor', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'title', 'tagline', 'description', 'category', 'organizerId', 'organizerName', 'coverImage', 'status', 'location', 'format', 'startDate', 'endDate', 'registrationDeadline', 'currency', 'feeIndividualMinor', 'feeTeamMinor', 'earlyBirdDiscountPct', 'prizePoolMinor', 'maxParticipants', 'registeredCount', 'maxTeamSize', 'minTeamSize', 'rules', 'featured', 'createdAt', 'updatedAt'])
+        && isValidString(data.slug, 2, 120)
+        && data.slug.matches('^[a-z0-9\\-]+$')
+        && isValidString(data.title, 3, 160)
+        && isOptionalString(data, 'tagline', 240)
+        && isOptionalString(data, 'description', 4000)
+        && isValidString(data.category, 2, 80)
+        && isValidString(data.organizerId, 1, 128)
+        && isValidString(data.organizerName, 1, 120)
+        && isOptionalString(data, 'coverImage', 500)
+        && data.status in ['DRAFT', 'PENDING_APPROVAL', 'PUBLISHED', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
+        && data.currency in ['USD', 'UZS', 'EUR']
+        && data.feeIndividualMinor is int && data.feeIndividualMinor >= 0
+        && data.feeTeamMinor is int && data.feeTeamMinor >= 0
+        && data.prizePoolMinor is int && data.prizePoolMinor >= 0
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll(['userId', 'hackathonId', 'hackathonTitle', 'participationType', 'currency', 'totalAmountMinor', 'paymentProvider', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'hackathonId', 'hackathonTitle', 'userEmail', 'userName', 'participationType', 'teamId', 'teamName', 'tier', 'couponCode', 'currency', 'baseAmountMinor', 'discountMinor', 'commissionMinor', 'totalAmountMinor', 'netOrganizerMinor', 'paymentProvider', 'paymentStatus', 'paymentId', 'invoiceNumber', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidString(data.hackathonId, 1, 128)
+        && isValidString(data.hackathonTitle, 1, 160)
+        && data.participationType in ['INDIVIDUAL', 'TEAM']
+        && data.currency in ['USD', 'UZS', 'EUR']
+        && data.totalAmountMinor is int && data.totalAmountMinor >= 0
+        && data.paymentProvider in ['FREE', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']
+        && data.paymentStatus in ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'CANCELLED']
+        && data.status in ['PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED', 'REFUNDED']
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['userId', 'hackathonId', 'registrationId', 'invoiceNumber', 'provider', 'mode', 'currency', 'grossMinor', 'status', 'idempotencyKey', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'hackathonId', 'hackathonTitle', 'registrationId', 'invoiceNumber', 'provider', 'mode', 'currency', 'grossMinor', 'discountMinor', 'commissionMinor', 'netMinor', 'status', 'externalRef', 'idempotencyKey', 'createdAt', 'refundedAt'])
+        && isValidId(data.userId)
+        && isValidString(data.hackathonId, 1, 128)
+        && isValidString(data.registrationId, 1, 128)
+        && isValidString(data.invoiceNumber, 3, 64)
+        && data.provider in ['STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']
+        && data.mode in ['SANDBOX', 'LIVE']
+        && data.currency in ['USD', 'UZS', 'EUR']
+        && data.grossMinor is int && data.grossMinor >= 0
+        && data.status in ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'CANCELLED']
+        && isValidString(data.idempotencyKey, 4, 128)
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidTeam(data) {
+      return data.keys().hasAll(['name', 'hackathonId', 'leaderId', 'inviteCode', 'memberIds', 'maxSize', 'createdAt'])
+        && data.keys().hasOnly(['name', 'hackathonId', 'hackathonTitle', 'leaderId', 'leaderName', 'description', 'inviteCode', 'memberIds', 'maxSize', 'status', 'createdAt', 'updatedAt'])
+        && isValidString(data.name, 2, 100)
+        && isValidString(data.hackathonId, 1, 128)
+        && isValidId(data.leaderId)
+        && isValidString(data.inviteCode, 4, 32)
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 10 && data.memberIds[0] is string
+        && data.maxSize is int && data.maxSize >= 1 && data.maxSize <= 10
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['hackathonId', 'authorId', 'title', 'summary', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['hackathonId', 'hackathonTitle', 'teamId', 'teamName', 'authorId', 'repoUrl', 'demoUrl', 'videoUrl', 'title', 'summary', 'techStack', 'status', 'averageScore', 'evaluationCount', 'createdAt', 'updatedAt'])
+        && isValidString(data.hackathonId, 1, 128)
+        && isValidId(data.authorId)
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.summary, 5, 2000)
+        && isOptionalString(data, 'repoUrl', 300)
+        && isOptionalString(data, 'demoUrl', 300)
+        && isOptionalString(data, 'videoUrl', 300)
+        && (!('techStack' in data) || (data.techStack is list && data.techStack.size() <= 12 && (data.techStack.size() == 0 || data.techStack[0] is string)))
+        && data.status in ['DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER']
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidEvaluation(data) {
+      return data.keys().hasAll(['submissionId', 'hackathonId', 'judgeId', 'totalScore', 'createdAt'])
+        && data.keys().hasOnly(['submissionId', 'hackathonId', 'judgeId', 'judgeName', 'innovation', 'technical', 'ux', 'impact', 'totalScore', 'comment', 'createdAt'])
+        && isValidString(data.submissionId, 1, 128)
+        && isValidString(data.hackathonId, 1, 128)
+        && isValidId(data.judgeId)
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 100
+        && isOptionalString(data, 'comment', 1000)
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'title', 'message', 'type', 'read', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidString(data.title, 1, 160)
+        && isValidString(data.message, 1, 600)
+        && data.type in ['REGISTRATION', 'PAYMENT', 'TEAM', 'DEADLINE', 'SYSTEM', 'RESULT']
+        && data.read is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'action', 'targetType', 'createdAt'])
+        && data.keys().hasOnly(['actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt'])
+        && isValidId(data.actorId)
+        && isValidString(data.action, 2, 120)
+        && isValidString(data.targetType, 2, 80)
+        && isOptionalString(data, 'details', 1000)
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    // Admin membership markers (only bootstrapped admin or existing admin can modify)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Users collection — PII isolated to owner or admin
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'USER' || isBootstrappedAdmin())
+        && incoming().status == 'ACTIVE';
+      allow update: if isValidId(userId)
+        && isValidUser(incoming())
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'language', 'country', 'bio', 'githubUrl', 'skills', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Hackathons — public catalog read for published events, owner/admin manage
+    match /hackathons/{hackathonId} {
+      allow get: if isValidId(hackathonId) && (
+        existing().status in ['PUBLISHED', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED'] ||
+        isAdmin() ||
+        (isSignedIn() && existing().organizerId == request.auth.uid)
+      );
+      allow list: if existing().status in ['PUBLISHED', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED'] || isAdmin();
+      allow create: if isValidId(hackathonId)
+        && isSignedIn()
+        && isValidHackathon(incoming())
+        && (isAdmin() || (hasRole("ORGANIZER") && incoming().organizerId == request.auth.uid));
+      allow update: if isValidId(hackathonId)
+        && isValidHackathon(incoming())
+        && (
+          isAdmin() || (
+            hasRole("ORGANIZER")
+            && existing().organizerId == request.auth.uid
+            && incoming().organizerId == existing().organizerId
+            && incoming().createdAt == existing().createdAt
+          )
+        );
+      allow delete: if isValidId(hackathonId) && isAdmin();
+    }
+
+    // Categories — public read, admin write
+    match /categories/{categoryId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Registrations — strict owner/admin isolation
+    match /registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && (
+        isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(registrationId)
+        && isSignedIn()
+        && isValidRegistration(incoming())
+        && incoming().userId == request.auth.uid;
+      allow update: if isValidId(registrationId)
+        && isValidRegistration(incoming())
+        && (
+          isAdmin() || (
+            isSignedIn()
+            && existing().userId == request.auth.uid
+            && incoming().userId == existing().userId
+            && existing().status != 'REFUNDED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['teamId', 'teamName', 'paymentStatus', 'paymentId', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(registrationId) && isAdmin();
+    }
+
+    // Payments — immutable financial ledger (owner or admin read, zero delete)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(paymentId)
+        && isSignedIn()
+        && isValidPayment(incoming())
+        && incoming().userId == request.auth.uid;
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().grossMinor == existing().grossMinor
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'refundedAt']);
+      allow delete: if false;
+    }
+
+    // Teams — signed-in participants create/join, leader or admin manage
+    match /teams/{teamId} {
+      allow get: if isValidId(teamId) && isSignedIn();
+      allow list: if isAdmin() || (isSignedIn() && request.auth.uid in existing().memberIds);
+      allow create: if isValidId(teamId)
+        && isSignedIn()
+        && isValidTeam(incoming())
+        && incoming().leaderId == request.auth.uid
+        && request.auth.uid in incoming().memberIds;
+      allow update: if isValidId(teamId)
+        && isValidTeam(incoming())
+        && (
+          isAdmin() ||
+          (isSignedIn() && existing().leaderId == request.auth.uid && incoming().leaderId == existing().leaderId) ||
+          (isSignedIn() && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt']) && incoming().memberIds.size() <= existing().maxSize)
+        );
+      allow delete: if isValidId(teamId) && (isAdmin() || (isSignedIn() && existing().leaderId == request.auth.uid));
+    }
+
+    // Submissions — public leaderboard read for submitted/finalist/winner
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        existing().status in ['SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER'] ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if existing().status in ['SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER'] || isAdmin();
+      allow create: if isValidId(submissionId)
+        && isSignedIn()
+        && isValidSubmission(incoming())
+        && incoming().authorId == request.auth.uid;
+      allow update: if isValidId(submissionId)
+        && isValidSubmission(incoming())
+        && (
+          isAdmin() || (
+            isSignedIn()
+            && existing().authorId == request.auth.uid
+            && incoming().authorId == existing().authorId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'repoUrl', 'demoUrl', 'videoUrl', 'techStack', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Evaluations — judge/admin access
+    match /evaluations/{evaluationId} {
+      allow get, list: if isAdmin() || (hasRole("JUDGE") && existing().judgeId == request.auth.uid);
+      allow create: if isValidId(evaluationId)
+        && (isAdmin() || hasRole("JUDGE"))
+        && isValidEvaluation(incoming())
+        && incoming().judgeId == request.auth.uid;
+      allow update: if isValidId(evaluationId)
+        && isValidEvaluation(incoming())
+        && (isAdmin() || (hasRole("JUDGE") && existing().judgeId == request.auth.uid && incoming().judgeId == existing().judgeId));
+      allow delete: if isValidId(evaluationId) && isAdmin();
+    }
+
+    // Coupons — read for checkout validation, admin write
+    match /coupons/{couponId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Payouts — organizer own or admin
+    match /payouts/{payoutId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().organizerId == request.auth.uid);
+      allow create: if isValidId(payoutId) && (isAdmin() || hasRole("ORGANIZER")) && incoming().organizerId == request.auth.uid && incoming().status == 'PENDING';
+      allow update, delete: if isAdmin();
+    }
+
+    // Notifications — owner only
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(notificationId) && isSignedIn() && isValidNotification(incoming()) && (incoming().userId == request.auth.uid || isAdmin());
+      allow update: if isValidId(notificationId)
+        && isValidNotification(incoming())
+        && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    // Audit Logs — immutable append-only admin trail
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && isValidAuditLog(incoming()) && incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Platform settings — public non-secret read, admin write
+    match /platformSettings/{settingId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}

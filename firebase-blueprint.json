@@ -1,0 +1,202 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered HackArena account profile and role metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["USER", "PARTICIPANT", "ORGANIZER", "JUDGE", "ADMIN", "SUPER_ADMIN"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "BANNED"] },
+        "language": { "type": "string", "enum": ["en", "ru", "uz"] },
+        "country": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "githubUrl": { "type": "string", "maxLength": 300 },
+        "skills": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "language", "createdAt", "updatedAt"]
+    },
+    "Hackathon": {
+      "title": "Hackathon",
+      "description": "Hackathon event definition, pricing, rules, and prize pool",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "organizerId": { "type": "string", "maxLength": 128 },
+        "organizerName": { "type": "string", "maxLength": 120 },
+        "coverImage": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["DRAFT", "PENDING_APPROVAL", "PUBLISHED", "REGISTRATION_OPEN", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "currency": { "type": "string", "enum": ["USD", "UZS", "EUR"] },
+        "feeIndividualMinor": { "type": "integer" },
+        "feeTeamMinor": { "type": "integer" },
+        "prizePoolMinor": { "type": "integer" },
+        "maxParticipants": { "type": "integer" },
+        "registeredCount": { "type": "integer" },
+        "maxTeamSize": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "title", "category", "organizerId", "organizerName", "status", "currency", "feeIndividualMinor", "feeTeamMinor", "prizePoolMinor", "createdAt", "updatedAt"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Individual or team hackathon registration tied to payment verification",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "hackathonId": { "type": "string", "maxLength": 128 },
+        "hackathonTitle": { "type": "string", "maxLength": 160 },
+        "participationType": { "type": "string", "enum": ["INDIVIDUAL", "TEAM"] },
+        "teamId": { "type": "string", "maxLength": 128 },
+        "teamName": { "type": "string", "maxLength": 120 },
+        "tier": { "type": "string", "enum": ["STANDARD", "EARLY_BIRD", "VIP"] },
+        "couponCode": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["USD", "UZS", "EUR"] },
+        "baseAmountMinor": { "type": "integer" },
+        "discountMinor": { "type": "integer" },
+        "commissionMinor": { "type": "integer" },
+        "totalAmountMinor": { "type": "integer" },
+        "netOrganizerMinor": { "type": "integer" },
+        "paymentProvider": { "type": "string", "enum": ["FREE", "STRIPE", "PAYPAL", "CLICK", "PAYME", "UZUM"] },
+        "paymentStatus": { "type": "string", "enum": ["PENDING", "PROCESSING", "SUCCEEDED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "CANCELLED"] },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["PENDING_PAYMENT", "CONFIRMED", "CANCELLED", "REFUNDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "hackathonId", "hackathonTitle", "participationType", "currency", "totalAmountMinor", "paymentProvider", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Immutable payment ledger record (no raw card data ever stored)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "hackathonId": { "type": "string", "maxLength": 128 },
+        "registrationId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "provider": { "type": "string", "enum": ["STRIPE", "PAYPAL", "CLICK", "PAYME", "UZUM"] },
+        "mode": { "type": "string", "enum": ["SANDBOX", "LIVE"] },
+        "currency": { "type": "string", "enum": ["USD", "UZS", "EUR"] },
+        "grossMinor": { "type": "integer" },
+        "discountMinor": { "type": "integer" },
+        "commissionMinor": { "type": "integer" },
+        "netMinor": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSING", "SUCCEEDED", "FAILED", "REFUNDED", "PARTIALLY_REFUNDED", "CANCELLED"] },
+        "externalRef": { "type": "string", "maxLength": 160 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "hackathonId", "registrationId", "invoiceNumber", "provider", "mode", "currency", "grossMinor", "status", "idempotencyKey", "createdAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Participant team scoped to a hackathon",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "hackathonId": { "type": "string", "maxLength": 128 },
+        "hackathonTitle": { "type": "string", "maxLength": 160 },
+        "leaderId": { "type": "string", "maxLength": 128 },
+        "leaderName": { "type": "string", "maxLength": 120 },
+        "inviteCode": { "type": "string", "maxLength": 32 },
+        "memberIds": { "type": "array" },
+        "maxSize": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "hackathonId", "leaderId", "inviteCode", "memberIds", "maxSize", "createdAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Hackathon project submission for judging and leaderboards",
+      "type": "object",
+      "properties": {
+        "hackathonId": { "type": "string", "maxLength": 128 },
+        "hackathonTitle": { "type": "string", "maxLength": 160 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "teamName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "repoUrl": { "type": "string", "maxLength": 300 },
+        "demoUrl": { "type": "string", "maxLength": 300 },
+        "videoUrl": { "type": "string", "maxLength": 300 },
+        "techStack": { "type": "array" },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "FINALIST", "WINNER"] },
+        "averageScore": { "type": "number" },
+        "evaluationCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hackathonId", "authorId", "title", "summary", "status", "createdAt", "updatedAt"]
+    },
+    "Evaluation": {
+      "title": "Evaluation",
+      "description": "Judge rubric evaluation for a project submission",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "hackathonId": { "type": "string", "maxLength": 128 },
+        "judgeId": { "type": "string", "maxLength": 128 },
+        "judgeName": { "type": "string", "maxLength": 120 },
+        "innovation": { "type": "number" },
+        "technical": { "type": "number" },
+        "ux": { "type": "number" },
+        "impact": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submissionId", "hackathonId", "judgeId", "totalScore", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User in-app notification item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "type": { "type": "string", "enum": ["REGISTRATION", "PAYMENT", "TEAM", "DEADLINE", "SYSTEM", "RESULT"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "type", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable record of administrative and security events",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "action", "targetType", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User profiles with PII isolated to owner or admin" },
+    "/hackathons/{hackathonId}": { "schema": { "$ref": "#/entities/Hackathon" }, "description": "Hackathon event records" },
+    "/registrations/{registrationId}": { "schema": { "$ref": "#/entities/Registration" }, "description": "Hackathon registrations" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" }, "description": "Immutable payment ledger" },
+    "/teams/{teamId}": { "schema": { "$ref": "#/entities/Team" }, "description": "Participant teams" },
+    "/submissions/{submissionId}": { "schema": { "$ref": "#/entities/Submission" }, "description": "Project submissions" },
+    "/evaluations/{evaluationId}": { "schema": { "$ref": "#/entities/Evaluation" }, "description": "Judge evaluations" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User notifications" },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Administrative audit trail" }
+  }
+}
