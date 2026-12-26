@@ -1,0 +1,221 @@
+rules_version = '2';
+
+// PROPOSED UPDATED RULES — Review carefully and deploy manually via Firebase Console or CLI.
+// Do NOT weaken production access controls. All privileged capacity & certificate mutations
+// run on the server using Firebase Admin SDK (which bypasses rules after verifying ID Token + Role).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'naaaan7772@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasRole(role) {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Existing collections (kept compatible + extended optional fields) ---
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId)
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'USER' || isBootstrappedAdmin())
+        && incoming().status == 'ACTIVE';
+      allow update: if isValidId(userId) && (
+        isAdmin() || (
+          isOwner(userId)
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().status == existing().status
+          && incoming().createdAt == existing().createdAt
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Hackathons — capacity counters (registeredCount, reservedCount, registeredTeamsCount)
+    // can ONLY be modified by Admin SDK transactions or admin, never by regular users.
+    match /hackathons/{hackathonId} {
+      allow get: if isValidId(hackathonId) && (
+        existing().status in ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'IN_PROGRESS', 'COMPLETED'] ||
+        isAdmin() ||
+        (isSignedIn() && existing().organizerId == request.auth.uid)
+      );
+      allow list: if existing().status in ['PUBLISHED', 'REGISTRATION_OPEN', 'REGISTRATION_CLOSED', 'IN_PROGRESS', 'COMPLETED'] || isAdmin();
+      allow create: if isValidId(hackathonId) && isSignedIn()
+        && (isAdmin() || (hasRole("ORGANIZER") && incoming().organizerId == request.auth.uid));
+      allow update: if isValidId(hackathonId) && (
+        isAdmin() || (
+          hasRole("ORGANIZER")
+          && existing().organizerId == request.auth.uid
+          && incoming().organizerId == existing().organizerId
+          && incoming().registeredCount == existing().registeredCount
+          && (!('reservedCount' in incoming()) || incoming().reservedCount == existing().reservedCount)
+          && (incoming().unlimitedParticipants == true || incoming().maxParticipants >= existing().registeredCount)
+        )
+      );
+      allow delete: if isValidId(hackathonId) && isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Registrations — created/cancelled via server Admin SDK transactions to prevent overselling
+    match /registrations/{registrationId} {
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+        || (hasRole("ORGANIZER") && get(/databases/$(database)/documents/hackathons/$(existing().hackathonId)).data.organizerId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Waitlists — queue positions managed strictly by server Admin SDK transactions
+    match /waitlists/{entryId} {
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+        || (hasRole("ORGANIZER") && get(/databases/$(database)/documents/hackathons/$(existing().hackathonId)).data.organizerId == request.auth.uid);
+      allow create, update, delete: if false; // Server Admin SDK only
+    }
+
+    // Seat Reservations — paid temporary seat holds managed strictly by server Admin SDK
+    match /seatReservations/{reservationId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create, update, delete: if false; // Server Admin SDK only
+    }
+
+    // Certificates — immutable snapshots written ONLY by server Admin SDK!
+    // Users CANNOT self-issue, alter names, change status, or forge achievements.
+    match /certificates/{certificateId} {
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().recipientUserId == request.auth.uid)
+        || (hasRole("ORGANIZER") && existing().organizerId == request.auth.uid);
+      allow create, update, delete: if false; // Server Admin SDK only (public verification via /api/certificates/verify/:id)
+    }
+
+    match /certificateTemplates/{templateId} {
+      allow get, list: if isAdmin() || (hasRole("ORGANIZER") && existing().organizerId == request.auth.uid);
+      allow create, update: if isAdmin() || (hasRole("ORGANIZER") && incoming().organizerId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    match /certificateAuditLogs/{logId} {
+      allow get, list: if isAdmin() || (hasRole("ORGANIZER") && get(/databases/$(database)/documents/hackathons/$(existing().hackathonId)).data.organizerId == request.auth.uid);
+      allow create, update, delete: if false; // Server Admin SDK only
+    }
+
+    match /payments/{paymentId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(paymentId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow update: if isValidId(paymentId) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /teams/{teamId} {
+      allow get: if isValidId(teamId) && isSignedIn();
+      allow list: if isAdmin() || (isSignedIn() && request.auth.uid in existing().memberIds);
+      allow create: if isValidId(teamId) && isSignedIn() && incoming().leaderId == request.auth.uid;
+      allow update: if isValidId(teamId) && (isAdmin() || (isSignedIn() && existing().leaderId == request.auth.uid));
+      allow delete: if isValidId(teamId) && (isAdmin() || (isSignedIn() && existing().leaderId == request.auth.uid));
+    }
+
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        existing().status in ['SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER'] ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if existing().status in ['SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER'] || isAdmin();
+      allow create: if isValidId(submissionId) && isSignedIn() && incoming().authorId == request.auth.uid;
+      allow update: if isValidId(submissionId) && (
+        isAdmin() || (
+          isSignedIn()
+          && existing().authorId == request.auth.uid
+          && incoming().authorId == existing().authorId
+          && incoming().averageScore == existing().averageScore
+          && incoming().evaluationCount == existing().evaluationCount
+        )
+      );
+      allow delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    match /evaluations/{evaluationId} {
+      allow get, list: if isAdmin() || (hasRole("JUDGE") && existing().judgeId == request.auth.uid);
+      allow create: if isValidId(evaluationId) && (isAdmin() || hasRole("JUDGE")) && incoming().judgeId == request.auth.uid;
+      allow update: if isValidId(evaluationId) && (isAdmin() || (hasRole("JUDGE") && existing().judgeId == request.auth.uid));
+      allow delete: if isValidId(evaluationId) && isAdmin();
+    }
+
+    match /coupons/{couponId} {
+      allow get, list: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /payouts/{payoutId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().organizerId == request.auth.uid);
+      allow create: if isValidId(payoutId) && (isAdmin() || hasRole("ORGANIZER")) && incoming().organizerId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && incoming().userId == request.auth.uid));
+      allow update: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /platformSettings/{settingId} {
+      allow get, list: if true;
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}

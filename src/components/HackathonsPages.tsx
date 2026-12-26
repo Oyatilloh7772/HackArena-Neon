@@ -13,10 +13,17 @@ import {
 import { Link } from './RouterLink.tsx';
 import { ImageWithFallback } from './ImageWithFallback.tsx';
 import { Countdown } from './Countdown.tsx';
+import { CapacityMeter } from './CapacityMeter.tsx';
 import { Badge, Button, Card, EmptyState, Input, Select, SkeletonLoader, useToast } from './ui/index.tsx';
 import { useI18n } from '../context/I18nContext.tsx';
 import { useData } from '../context/DataContext.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
+import {
+  canRegisterParticipationMode,
+  computeCapacitySnapshot,
+  isRegistrationWindowOpen,
+} from '../lib/capacity.ts';
+import { validateLatinLegalName } from '../lib/certificates.ts';
 import {
   calculateRegistrationPrice,
   formatMoney,
@@ -366,6 +373,9 @@ export function HackathonsCatalogPage() {
                           </span>
                           <span className="truncate">{h.organizerName}</span>
                         </div>
+                        <div className="pt-2">
+                          <CapacityMeter hackathon={h} compact />
+                        </div>
                       </div>
                     </div>
 
@@ -441,12 +451,26 @@ interface ProviderOption {
 export function HackathonDetailPage({ slug }: { slug: string }) {
   const { t, lang } = useI18n();
   const { showToast } = useToast();
-  const { hackathons, registrations, teams, settings, coupons, recordFreeRegistration } = useData();
+  const {
+    hackathons,
+    registrations,
+    waitlists,
+    teams,
+    settings,
+    coupons,
+    systemCapabilities,
+    recordFreeRegistration,
+    registerForHackathonAtomic,
+    joinWaitlistAtomic,
+    cancelRegistrationAtomic,
+  } = useData();
   const { firebaseUser, profile } = useAuth();
 
   const hackathon = hackathons.find((h) => h.slug === slug);
 
-  const [participationType, setParticipationType] = useState<ParticipationType>('INDIVIDUAL');
+  const [participationType, setParticipationType] = useState<ParticipationType>(
+    hackathon?.participationMode === 'TEAM' ? 'TEAM' : 'INDIVIDUAL',
+  );
   const [tier, setTier] = useState<RegistrationTier>('STANDARD');
   const [currency, setCurrency] = useState<CurrencyCode>(hackathon?.currency || 'USD');
   const [provider, setProvider] = useState<PaymentProvider>(
@@ -456,6 +480,7 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
   const [appliedCoupon, setAppliedCoupon] = useState('');
   const [couponFeedback, setCouponFeedback] = useState('');
   const [teamName, setTeamName] = useState('');
+  const [legalNameLatin, setLegalNameLatin] = useState('');
   const [participantEmail, setParticipantEmail] = useState(firebaseUser?.email || '');
   const [participantName, setParticipantName] = useState(profile?.displayName || '');
   const [providers, setProviders] = useState<ProviderOption[]>([
@@ -467,6 +492,8 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
   ]);
   const [breakdown, setBreakdown] = useState<PriceBreakdown | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [waitlistBusy, setWaitlistBusy] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedInvoice, setConfirmedInvoice] = useState<string | null>(null);
 
@@ -476,7 +503,11 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
   }, [firebaseUser, profile]);
 
   useEffect(() => {
-    if (hackathon) setCurrency(hackathon.currency);
+    if (hackathon) {
+      setCurrency(hackathon.currency);
+      if (hackathon.participationMode === 'TEAM') setParticipationType('TEAM');
+      else if (hackathon.participationMode === 'INDIVIDUAL') setParticipationType('INDIVIDUAL');
+    }
   }, [hackathon]);
 
   useEffect(() => {
@@ -563,12 +594,34 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
       )
     : undefined;
 
+  const existingWaitlist = firebaseUser
+    ? waitlists.find(
+        (w) =>
+          w.hackathonId === hackathon.id &&
+          w.userId === firebaseUser.uid &&
+          (w.status === 'WAITING' || w.status === 'NOTIFIED'),
+      )
+    : undefined;
+
   const eventTeams = teams.filter((tm) => tm.hackathonId === hackathon.id);
-  const deadlinePassed =
-    Boolean(hackathon.registrationDeadline) &&
-    Date.parse(hackathon.registrationDeadline) < Date.now() - 86_400_000;
+  const regWindow = isRegistrationWindowOpen({
+    openDate: hackathon.registrationOpenDate,
+    deadline: hackathon.registrationDeadline,
+    status: hackathon.status,
+  });
+  const deadlinePassed = !regWindow.open;
+  const capacitySnap = computeCapacitySnapshot({
+    maxParticipants: hackathon.maxParticipants,
+    unlimitedParticipants: hackathon.unlimitedParticipants,
+    registeredCount: hackathon.registeredCount || 0,
+    reservedCount: hackathon.reservedCount || 0,
+    maxTeams: hackathon.maxTeams,
+    registeredTeamsCount: hackathon.registeredTeamsCount || 0,
+  });
   const capacityFull =
-    hackathon.maxParticipants > 0 && hackathon.registeredCount >= hackathon.maxParticipants;
+    capacitySnap.isFull || (participationType === 'TEAM' && capacitySnap.teamsFull);
+  const allowIndividual = canRegisterParticipationMode(hackathon.participationMode, 'INDIVIDUAL');
+  const allowTeam = canRegisterParticipationMode(hackathon.participationMode, 'TEAM');
 
   const activeProvider = providers.find((p) => p.id === provider);
 
@@ -639,46 +692,80 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
       return;
     }
 
+    if (legalNameLatin.trim()) {
+      const latinCheck = validateLatinLegalName(legalNameLatin);
+      if (!latinCheck.ok) {
+        setErrorMsg(
+          pickText(lang, {
+            ru: 'Имя для сертификата должно быть написано латиницей (например, Alisher Karimov).',
+            en: 'Certificate legal name must use Latin letters only.',
+            uz: 'Sertifikat uchun ism lotin harflarida bo‘lishi kerak.',
+          }),
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
-      const now = new Date().toISOString();
-      const regId = `reg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const invoiceNumber = `HA-${Date.now().toString(36).toUpperCase()}`;
+      if (systemCapabilities?.adminSdkConfigured) {
+        const res = await registerForHackathonAtomic(hackathon.id, {
+          participationType,
+          teamName: participationType === 'TEAM' ? teamName.trim() : undefined,
+          tier,
+          couponCode: appliedCoupon || undefined,
+          legalNameLatin: legalNameLatin.trim() || undefined,
+          userName: participantName.trim() || profile?.displayName || 'Participant',
+          userEmail: participantEmail.trim() || firebaseUser.email || '',
+          isPaid: false,
+          paymentProvider: 'FREE',
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'REGISTRATION_FAILED');
+        }
+        setConfirmedInvoice(res.data?.registration.invoiceNumber || 'CONFIRMED');
+        showToast(t.hackathons.registrationSuccess, 'success');
+      } else {
+        const now = new Date().toISOString();
+        const regId = `reg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const invoiceNumber = `HA-${Date.now().toString(36).toUpperCase()}`;
 
-      const record: RegistrationRecord = {
-        id: regId,
-        userId: firebaseUser.uid,
-        hackathonId: hackathon.id,
-        hackathonTitle: hackathon.title,
-        userEmail: participantEmail.trim() || firebaseUser.email || '',
-        userName: participantName.trim() || profile?.displayName || 'Participant',
-        participationType,
-        teamName: participationType === 'TEAM' ? teamName.trim() : undefined,
-        tier,
-        couponCode: appliedCoupon || undefined,
-        currency: breakdown.currency,
-        baseAmountMinor: 0,
-        discountMinor: 0,
-        commissionMinor: 0,
-        totalAmountMinor: 0,
-        netOrganizerMinor: 0,
-        paymentProvider: 'FREE',
-        paymentStatus: 'SUCCEEDED',
-        invoiceNumber,
-        status: 'CONFIRMED',
-        createdAt: now,
-        updatedAt: now,
-      };
+        const record: RegistrationRecord = {
+          id: regId,
+          userId: firebaseUser.uid,
+          hackathonId: hackathon.id,
+          hackathonTitle: hackathon.title,
+          userEmail: participantEmail.trim() || firebaseUser.email || '',
+          userName: participantName.trim() || profile?.displayName || 'Participant',
+          legalNameLatin: legalNameLatin.trim() || undefined,
+          participationType,
+          teamName: participationType === 'TEAM' ? teamName.trim() : undefined,
+          tier,
+          couponCode: appliedCoupon || undefined,
+          currency: breakdown.currency,
+          baseAmountMinor: 0,
+          discountMinor: 0,
+          commissionMinor: 0,
+          totalAmountMinor: 0,
+          netOrganizerMinor: 0,
+          paymentProvider: 'FREE',
+          paymentStatus: 'SUCCEEDED',
+          invoiceNumber,
+          status: 'CONFIRMED',
+          createdAt: now,
+          updatedAt: now,
+        };
 
-      await recordFreeRegistration(record);
-      setConfirmedInvoice(invoiceNumber);
-      showToast(t.hackathons.registrationSuccess, 'success');
+        await recordFreeRegistration(record);
+        setConfirmedInvoice(invoiceNumber);
+        showToast(t.hackathons.registrationSuccess, 'success');
+      }
     } catch (err) {
       const code = err instanceof Error ? err.message : '';
       if (code === 'ALREADY_REGISTERED') {
         setErrorMsg(pickText(lang, { ru: 'Вы уже зарегистрированы.', en: 'Already registered.', uz: 'Allaqachon ro‘yxatdan o‘tgansiz.' }));
-      } else if (code === 'CAPACITY_FULL') {
-        setErrorMsg(pickText(lang, { ru: 'Лимит участников исчерпан.', en: 'Capacity full.', uz: 'Ishtirokchilar limiti to‘lgan.' }));
+      } else if (code === 'CAPACITY_FULL' || code === 'TEAMS_FULL') {
+        setErrorMsg(pickText(lang, { ru: 'Все места заняты.', en: 'All seats are taken.', uz: 'Barcha joylar band.' }));
       } else {
         setErrorMsg(
           pickText(lang, {
@@ -690,6 +777,72 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleJoinWaitlist = async () => {
+    setErrorMsg('');
+    if (!firebaseUser) {
+      setErrorMsg(pickText(lang, { ru: 'Войдите, чтобы встать в очередь.', en: 'Sign in to join the waitlist.', uz: 'Navbatga turish uchun tizimga kiring.' }));
+      return;
+    }
+    setWaitlistBusy(true);
+    const res = await joinWaitlistAtomic(hackathon.id, {
+      participationType,
+      seatCount: 1,
+      teamName: participationType === 'TEAM' ? teamName.trim() || undefined : undefined,
+      userName: participantName.trim() || profile?.displayName || 'Participant',
+      userEmail: participantEmail.trim() || firebaseUser.email || '',
+    });
+    setWaitlistBusy(false);
+    if (!res.ok) {
+      setErrorMsg(
+        res.error === 'ADMIN_SDK_UNCONFIGURED'
+          ? pickText(lang, {
+              ru: 'Лист ожидания требует настройки FIREBASE_SERVICE_ACCOUNT_JSON на сервере.',
+              en: 'Waitlist requires FIREBASE_SERVICE_ACCOUNT_JSON on the server.',
+              uz: 'Kutish navbati serverda FIREBASE_SERVICE_ACCOUNT_JSON talab qiladi.',
+            })
+          : pickText(lang, { ru: 'Не удалось встать в очередь.', en: 'Could not join waitlist.', uz: 'Navbatga qo‘shilib bo‘lmadi.' }),
+      );
+      return;
+    }
+    showToast(
+      pickText(lang, {
+        ru: `Вы в очереди! Позиция: #${res.data?.entry.position ?? 1}`,
+        en: `Added to waitlist! Position #${res.data?.entry.position ?? 1}`,
+        uz: `Navbatga qo‘shildingiz! O‘rin: #${res.data?.entry.position ?? 1}`,
+      }),
+      'success',
+    );
+  };
+
+  const handleCancelRegistration = async () => {
+    if (!existingReg) return;
+    setCancelBusy(true);
+    const res = await cancelRegistrationAtomic(hackathon.id, existingReg.id);
+    setCancelBusy(false);
+    if (res.ok) {
+      setConfirmedInvoice(null);
+      showToast(
+        pickText(lang, {
+          ru: 'Регистрация отменена, место освобождено.',
+          en: 'Registration cancelled and seat released.',
+          uz: 'Ro‘yxatdan o‘tish bekor qilindi.',
+        }),
+        'success',
+      );
+    } else {
+      showToast(
+        res.error === 'ADMIN_SDK_UNCONFIGURED'
+          ? pickText(lang, {
+              ru: 'Серверная отмена с авто-очередью требует FIREBASE_SERVICE_ACCOUNT_JSON.',
+              en: 'Server cancellation requires FIREBASE_SERVICE_ACCOUNT_JSON.',
+              uz: 'Serverda bekor qilish uchun FIREBASE_SERVICE_ACCOUNT_JSON kerak.',
+            })
+          : pickText(lang, { ru: 'Ошибка отмены регистрации.', en: 'Cancellation failed.', uz: 'Bekor qilishda xatolik.' }),
+        'error',
+      );
     }
   };
 
@@ -873,6 +1026,10 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
             <Trophy className="w-5 h-5 text-[#FF008C]" aria-hidden="true" />
           </div>
 
+          <div className="rounded-xl bg-[#0D0918] border border-white/10 p-3.5">
+            <CapacityMeter hackathon={hackathon} />
+          </div>
+
           {existingReg || confirmedInvoice ? (
             <div className="rounded-xl bg-[#00E5A0]/10 border border-[#00E5A0]/40 p-5 space-y-3">
               <div className="flex items-center gap-2 text-[#00E5A0] font-semibold">
@@ -895,6 +1052,22 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
               >
                 {t.dashboard.myHackathons}
               </Link>
+              {existingReg && systemCapabilities?.adminSdkConfigured && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={cancelBusy}
+                  onClick={() => void handleCancelRegistration()}
+                  className="w-full text-[#FF416C] border-[#FF416C]/40 hover:bg-[#FF416C]/10"
+                >
+                  {pickText(lang, {
+                    ru: 'Отменить регистрацию',
+                    en: 'Cancel registration',
+                    uz: 'Ro‘yxatdan o‘tishni bekor qilish',
+                  })}
+                </Button>
+              )}
             </div>
           ) : (
             <form onSubmit={handleRegister} className="space-y-4">
@@ -916,8 +1089,9 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
               <div className="grid grid-cols-2 gap-1 p-1 bg-[#0D0918] border border-[#8B5CF6]/20 rounded-lg">
                 <button
                   type="button"
+                  disabled={!allowIndividual}
                   onClick={() => setParticipationType('INDIVIDUAL')}
-                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                     participationType === 'INDIVIDUAL' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
                   }`}
                 >
@@ -925,8 +1099,9 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 </button>
                 <button
                   type="button"
+                  disabled={!allowTeam}
                   onClick={() => setParticipationType('TEAM')}
-                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                     participationType === 'TEAM' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
                   }`}
                 >
@@ -949,6 +1124,17 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                   onChange={(e) => setParticipantEmail(e.target.value)}
                 />
               </div>
+
+              <Input
+                label={pickText(lang, {
+                  ru: 'Имя для сертификата (латиницей, необязательно)',
+                  en: 'Certificate legal name (Latin, optional)',
+                  uz: 'Sertifikat uchun ism (lotincha, ixtiyoriy)',
+                })}
+                value={legalNameLatin}
+                onChange={(e) => setLegalNameLatin(e.target.value)}
+                placeholder="Alisher Karimov"
+              />
 
               {participationType === 'TEAM' && (
                 <Input
@@ -1081,22 +1267,68 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 </div>
               )}
 
-              <Button
-                type="submit"
-                loading={submitting}
-                disabled={deadlinePassed || capacityFull || (breakdown ? !breakdown.isFree && !activeProvider?.configured : false)}
-                className="w-full"
-              >
-                {deadlinePassed
-                  ? t.hackathons.registrationClosed
-                  : breakdown && !breakdown.isFree && !activeProvider?.configured
+              {capacityFull && !deadlinePassed ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-[#FF416C]/45 bg-[#FF416C]/10 px-4 py-3 text-center text-sm font-semibold text-[#FF416C]">
+                    {pickText(lang, {
+                      ru: 'Все места заняты',
+                      en: 'All seats are taken',
+                      uz: 'Barcha joylar band',
+                    })}
+                  </div>
+                  {existingWaitlist ? (
+                    <div className="rounded-xl border border-[#00F0FF]/40 bg-[#00F0FF]/10 px-4 py-3 text-center text-xs font-mono text-[#00F0FF]">
+                      {existingWaitlist.status === 'NOTIFIED'
+                        ? pickText(lang, {
+                            ru: 'Для вас освободилось место! Подтвердите заявку.',
+                            en: 'A seat opened for you!',
+                            uz: 'Siz uchun joy bo‘shadi!',
+                          })
+                        : pickText(lang, {
+                            ru: `Вы в листе ожидания • Позиция #${existingWaitlist.position}`,
+                            en: `You are in the waitlist • Position #${existingWaitlist.position}`,
+                            uz: `Siz navbatdasiz • O‘rin #${existingWaitlist.position}`,
+                          })}
+                    </div>
+                  ) : hackathon.waitlistEnabled ? (
+                    <Button
+                      type="button"
+                      loading={waitlistBusy}
+                      onClick={() => void handleJoinWaitlist()}
+                      className="w-full"
+                    >
+                      {pickText(lang, {
+                        ru: 'Встать в очередь',
+                        en: 'Join waitlist',
+                        uz: 'Navbatga turish',
+                      })}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <Button
+                  type="submit"
+                  loading={submitting}
+                  disabled={deadlinePassed || capacityFull || (breakdown ? !breakdown.isFree && !activeProvider?.configured : false)}
+                  className="w-full"
+                >
+                  {regWindow.reason === 'NOT_OPEN_YET'
                     ? pickText(lang, {
-                        ru: 'Оплата временно недоступна',
-                        en: 'Payment temporarily unavailable',
-                        uz: 'To‘lov vaqtincha mavjud emas',
+                        ru: 'Регистрация ещё не открыта',
+                        en: 'Registration not open yet',
+                        uz: 'Ro‘yxatdan o‘tish hali ochilmagan',
                       })
-                    : t.hackathons.completeRegistration}
-              </Button>
+                    : deadlinePassed
+                      ? t.hackathons.registrationClosed
+                      : breakdown && !breakdown.isFree && !activeProvider?.configured
+                        ? pickText(lang, {
+                            ru: 'Оплата временно недоступна',
+                            en: 'Payment temporarily unavailable',
+                            uz: 'To‘lov vaqtincha mavjud emas',
+                          })
+                        : t.hackathons.completeRegistration}
+                </Button>
+              )}
             </form>
           )}
         </Card>

@@ -20,6 +20,9 @@ import {
   type PaymentStatus,
 } from './src/lib/paymentAdapters.ts';
 
+import { registerDomainRoutes } from './server/routes.ts';
+import { getCallerRole, getFirebaseAdmin } from './server/firebaseAdmin.ts';
+
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -363,8 +366,8 @@ app.post('/api/payments/webhook/:provider', (req: AuthedRequest, res) => {
   res.json({ accepted: true, duplicate: false, eventId, provider, verifiedStatus: targetStatus });
 });
 
-// POST /api/payments/refund — Protected by Firebase ID token & checks provider config
-app.post('/api/payments/refund', requireFirebaseAuth, (req: AuthedRequest, res) => {
+// POST /api/payments/refund — Protected by Firebase ID token, Admin role, & provider config
+app.post('/api/payments/refund', requireFirebaseAuth, async (req: AuthedRequest, res) => {
   const schema = z.object({
     paymentId: z.string().min(1).max(128),
     provider: z.enum(['STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']),
@@ -384,6 +387,26 @@ app.post('/api/payments/refund', requireFirebaseAuth, (req: AuthedRequest, res) 
     res.status(400).json({ error: 'Invalid refund request' });
     return;
   }
+
+  const admin = getFirebaseAdmin();
+  if (!admin.configured || !admin.db) {
+    res.status(503).json({
+      error: 'ADMIN_SDK_UNCONFIGURED',
+      message: 'FIREBASE_SERVICE_ACCOUNT_JSON is required to verify admin privileges for refunds.',
+    });
+    return;
+  }
+  const roleInfo = await getCallerRole(
+    admin.db,
+    req.firebaseUser!.uid,
+    req.firebaseUser!.email,
+    req.firebaseUser!.email_verified,
+  );
+  if (!roleInfo.isAdmin) {
+    res.status(403).json({ error: 'FORBIDDEN', message: 'Admin privileges required.' });
+    return;
+  }
+
   const providerStatus = getProviderConfigStatus(parsed.data.provider);
   if (!providerStatus.configured) {
     res.status(503).json({
@@ -407,6 +430,9 @@ app.post('/api/payments/refund', requireFirebaseAuth, (req: AuthedRequest, res) 
     processedAt: new Date().toISOString(),
   });
 });
+
+// Register atomic capacity limiting & international certificates API routes
+registerDomainRoutes(app, requireFirebaseAuth);
 
 // Mount Vite in dev or serve built SPA in production
 async function startServer() {

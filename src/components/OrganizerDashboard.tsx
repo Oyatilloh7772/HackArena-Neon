@@ -9,8 +9,10 @@ import {
   CartesianGrid,
 } from 'recharts';
 import {
+  Award,
   Bell,
   Calendar,
+  CheckCircle2,
   CreditCard,
   Download,
   Edit3,
@@ -20,6 +22,9 @@ import {
   Wallet,
 } from 'lucide-react';
 import { DashboardShell, type SidebarNavItem } from './DashboardShell.tsx';
+import { OrganizerCertificatesSection } from './OrganizerCertificatesSection.tsx';
+import { CapacityMeter } from './CapacityMeter.tsx';
+import { validateLimitReduction } from '../lib/capacity.ts';
 import {
   Badge,
   Button,
@@ -60,6 +65,10 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
     createHackathon,
     updateHackathon,
     updateHackathonStatus,
+    updateHackathonCapacity,
+    toggleRegistrationCheckIn,
+    decideRegistrationApproval,
+    systemCapabilities,
     createPayoutRequest,
     addNotification,
   } = useData();
@@ -100,6 +109,7 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
     { to: '/organizer/participants', label: pickText(lang, { ru: 'Участники', en: 'Participants', uz: 'Ishtirokchilar' }), icon: <Users className="w-4 h-4" /> },
     { to: '/organizer/teams', label: pickText(lang, { ru: 'Команды', en: 'Teams', uz: 'Jamoalar' }), icon: <Users className="w-4 h-4" /> },
     { to: '/organizer/projects', label: pickText(lang, { ru: 'Проекты', en: 'Projects', uz: 'Loyihalar' }), icon: <FolderGit2 className="w-4 h-4" /> },
+    { to: '/organizer/certificates', label: pickText(lang, { ru: 'Сертификаты', en: 'Certificates', uz: 'Sertifikatlar' }), icon: <Award className="w-4 h-4" /> },
     { to: '/organizer/finance', label: pickText(lang, { ru: 'Финансы', en: 'Finance', uz: 'Moliya' }), icon: <CreditCard className="w-4 h-4" /> },
     { to: '/organizer/payouts', label: pickText(lang, { ru: 'Выплаты', en: 'Payouts', uz: "To‘lovlar" }), icon: <Wallet className="w-4 h-4" /> },
     { to: '/organizer/notifications', label: pickText(lang, { ru: 'Уведомления', en: 'Notifications', uz: 'Bildirishnomalar' }), icon: <Bell className="w-4 h-4" /> },
@@ -119,8 +129,17 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
   const [coverImage, setCoverImage] = useState('/images/hack_ai_summit_1798194335331.jpg');
   const [startDate, setStartDate] = useState('2027-03-14');
   const [endDate, setEndDate] = useState('2027-03-16');
+  const [regOpenDate, setRegOpenDate] = useState('');
   const [regDeadline, setRegDeadline] = useState('2027-03-12');
   const [maxParticipants, setMaxParticipants] = useState('300');
+  const [unlimitedParticipants, setUnlimitedParticipants] = useState(false);
+  const [maxTeams, setMaxTeams] = useState('0');
+  const [minTeamSize, setMinTeamSize] = useState('1');
+  const [maxTeamSize, setMaxTeamSize] = useState('4');
+  const [participationMode, setParticipationMode] = useState<'INDIVIDUAL' | 'TEAM' | 'BOTH'>('BOTH');
+  const [waitlistEnabled, setWaitlistEnabled] = useState(true);
+  const [approvalMode, setApprovalMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [reservationTtlMinutes, setReservationTtlMinutes] = useState('30');
   const [creating, setCreating] = useState(false);
 
   // Edit hackathon modal
@@ -294,9 +313,16 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
                     feeTeamMinor: Math.max(0, Math.round(Number(feeTeam || 0) * 100)),
                     earlyBirdDiscountPct: 0,
                     prizePoolMinor: Math.max(0, Math.round(Number(prizePool || 0) * 100)),
-                    maxParticipants: Math.max(10, Math.round(Number(maxParticipants || 100))),
-                    maxTeamSize: 4,
-                    minTeamSize: 1,
+                    maxParticipants: unlimitedParticipants ? 0 : Math.max(1, Math.round(Number(maxParticipants || 100))),
+                    unlimitedParticipants,
+                    maxTeams: Math.max(0, Math.round(Number(maxTeams || 0))),
+                    minTeamSize: Math.max(1, Math.round(Number(minTeamSize || 1))),
+                    maxTeamSize: Math.max(Math.max(1, Number(minTeamSize || 1)), Math.round(Number(maxTeamSize || 4))),
+                    participationMode,
+                    registrationOpenDate: regOpenDate || undefined,
+                    waitlistEnabled,
+                    approvalMode,
+                    reservationTtlMinutes: Math.max(5, Math.min(180, Math.round(Number(reservationTtlMinutes || 30)))),
                     rules: 'All submissions must be original work created during the competition.',
                     featured: false,
                   });
@@ -374,6 +400,99 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
                 <Input label={pickText(lang, { ru: 'Финиш', en: 'End date', uz: 'Tugash' })} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
                 <Input label={pickText(lang, { ru: 'Дедлайн регистрации', en: 'Reg. deadline', uz: 'Ariza muddati' })} type="date" value={regDeadline} onChange={(e) => setRegDeadline(e.target.value)} />
               </div>
+
+              {/* Настройки участия */}
+              <div className="rounded-xl border border-[#00F0FF]/25 bg-[#0D0918] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-sm font-bold text-[#00F0FF] uppercase tracking-wider">
+                    {pickText(lang, { ru: 'Настройки участия', en: 'Participation Settings', uz: 'Ishtirok sozlamalari' })}
+                  </h2>
+                  <label className="inline-flex items-center gap-2 text-xs text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={unlimitedParticipants}
+                      onChange={(e) => setUnlimitedParticipants(e.target.checked)}
+                      className="accent-[#00F0FF]"
+                    />
+                    {pickText(lang, { ru: 'Без ограничений', en: 'Unlimited participants', uz: 'Cheksiz ishtirokchilar' })}
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <Input
+                    label={pickText(lang, { ru: 'Макс. команд (0 = ∞)', en: 'Max teams (0 = ∞)', uz: 'Maks. jamoalar' })}
+                    type="number"
+                    min="0"
+                    value={maxTeams}
+                    onChange={(e) => setMaxTeams(e.target.value)}
+                  />
+                  <Input
+                    label={pickText(lang, { ru: 'Мин. размер команды', en: 'Min team size', uz: 'Min jamoa hajmi' })}
+                    type="number"
+                    min="1"
+                    max="20"
+                    value={minTeamSize}
+                    onChange={(e) => setMinTeamSize(e.target.value)}
+                  />
+                  <Input
+                    label={pickText(lang, { ru: 'Макс. размер команды', en: 'Max team size', uz: 'Maks jamoa hajmi' })}
+                    type="number"
+                    min="1"
+                    max="20"
+                    value={maxTeamSize}
+                    onChange={(e) => setMaxTeamSize(e.target.value)}
+                  />
+                  <Select
+                    label={pickText(lang, { ru: 'Формат участия', en: 'Participation mode', uz: 'Ishtirok formati' })}
+                    value={participationMode}
+                    onChange={(e) => setParticipationMode(e.target.value as 'INDIVIDUAL' | 'TEAM' | 'BOTH')}
+                  >
+                    <option value="BOTH">{pickText(lang, { ru: 'Оба формата', en: 'Both', uz: 'Ikkalasi' })}</option>
+                    <option value="INDIVIDUAL">{pickText(lang, { ru: 'Только индивидуально', en: 'Individual only', uz: 'Faqat yakka' })}</option>
+                    <option value="TEAM">{pickText(lang, { ru: 'Только команды', en: 'Team only', uz: 'Faqat jamoa' })}</option>
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Input
+                    label={pickText(lang, { ru: 'Открытие регистрации', en: 'Reg. open date', uz: 'Ro‘yxat ochilish sanasi' })}
+                    type="date"
+                    value={regOpenDate}
+                    onChange={(e) => setRegOpenDate(e.target.value)}
+                  />
+                  <Select
+                    label={pickText(lang, { ru: 'Подтверждение заявок', en: 'Approval mode', uz: 'Tasdiqlash rejimi' })}
+                    value={approvalMode}
+                    onChange={(e) => setApprovalMode(e.target.value as 'AUTO' | 'MANUAL')}
+                  >
+                    <option value="AUTO">{pickText(lang, { ru: 'Автоматическое', en: 'Automatic', uz: 'Avtomatik' })}</option>
+                    <option value="MANUAL">{pickText(lang, { ru: 'Ручное организатором', en: 'Manual review', uz: 'Qo‘lda tasdiqlash' })}</option>
+                  </Select>
+                  <Input
+                    label={pickText(lang, { ru: 'Резерв платного места (мин)', en: 'Paid hold TTL (min)', uz: 'Band qilish muddati (daq)' })}
+                    type="number"
+                    min="5"
+                    max="180"
+                    value={reservationTtlMinutes}
+                    onChange={(e) => setReservationTtlMinutes(e.target.value)}
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={waitlistEnabled}
+                    onChange={(e) => setWaitlistEnabled(e.target.checked)}
+                    className="accent-[#FF008C]"
+                  />
+                  {pickText(lang, {
+                    ru: 'Включить лист ожидания (очередь при заполнении всех мест)',
+                    en: 'Enable waitlist queue when full',
+                    uz: 'Joylar to‘lganda kutish navbatini yoqish',
+                  })}
+                </label>
+              </div>
+
               <Button type="submit" loading={creating}>
                 {pickText(lang, { ru: 'Опубликовать хакатон', en: 'Publish Hackathon', uz: 'Xakatonni nashr qilish' })}
               </Button>
@@ -401,6 +520,15 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
                   <Badge tone={getHackathonStatusTone(h.status)}>
                     {getHackathonStatusLabel(h.status, lang)}
                   </Badge>
+                ),
+              },
+              {
+                key: 'capacity',
+                header: pickText(lang, { ru: 'Места', en: 'Capacity', uz: 'Joylar' }),
+                render: (h) => (
+                  <div className="w-44">
+                    <CapacityMeter hackathon={h} compact />
+                  </div>
                 ),
               },
               {
@@ -467,12 +595,65 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
               },
               { key: 'event', header: pickText(lang, { ru: 'Событие', en: 'Event', uz: 'Tadbir' }), render: (r) => <span className="text-[#B9B5CC]">{r.hackathonTitle}</span> },
               { key: 'type', header: pickText(lang, { ru: 'Тип', en: 'Type', uz: 'Turi' }), render: (r) => <span className="text-[#B9B5CC]">{r.participationType}</span> },
-              { key: 'payment', header: pickText(lang, { ru: 'Оплата', en: 'Payment', uz: "To‘lov" }), render: (r) => <Badge tone={r.paymentStatus === 'SUCCEEDED' ? 'success' : 'cyan'}>{r.paymentProvider}</Badge> },
+              { key: 'status', header: pickText(lang, { ru: 'Статус', en: 'Status', uz: 'Holat' }), render: (r) => <Badge tone={r.status === 'CONFIRMED' ? 'success' : r.status === 'PENDING_APPROVAL' ? 'warning' : 'cyan'}>{r.status}</Badge> },
               { key: 'total', header: pickText(lang, { ru: 'Сумма', en: 'Paid', uz: 'Summa' }), align: 'right', render: (r) => <span className="font-mono tabular-nums text-white">{formatMoney(r.totalAmountMinor, r.currency)}</span> },
+              {
+                key: 'actions',
+                header: pickText(lang, { ru: 'Действия', en: 'Actions', uz: 'Amallar' }),
+                align: 'right',
+                render: (r) => (
+                  <div className="flex items-center justify-end gap-1.5">
+                    {r.status === 'PENDING_APPROVAL' && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            const res = await decideRegistrationApproval(r.hackathonId, r.id, 'APPROVE');
+                            showToast(res.ok ? 'Заявка подтверждена.' : `Ошибка: ${res.error}`, res.ok ? 'success' : 'error');
+                          }}
+                        >
+                          {pickText(lang, { ru: 'Одобрить', en: 'Approve', uz: 'Tasdiqlash' })}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            const res = await decideRegistrationApproval(r.hackathonId, r.id, 'REJECT');
+                            showToast(res.ok ? 'Заявка отклонена.' : `Ошибка: ${res.error}`, res.ok ? 'success' : 'error');
+                          }}
+                        >
+                          {pickText(lang, { ru: 'Отклонить', en: 'Reject', uz: 'Rad' })}
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      size="sm"
+                      variant={r.checkedIn ? 'secondary' : 'outline'}
+                      onClick={async () => {
+                        const res = await toggleRegistrationCheckIn(r.hackathonId, r.id, !r.checkedIn);
+                        showToast(
+                          res.ok
+                            ? r.checkedIn
+                              ? 'Check-in снят.'
+                              : 'Участник отмечен (Check-in).'
+                            : `Ошибка: ${res.error}`,
+                          res.ok ? 'success' : 'error',
+                        );
+                      }}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {r.checkedIn ? 'Checked-in' : 'Check-in'}
+                    </Button>
+                  </div>
+                ),
+              },
             ]}
           />
         </div>
       )}
+
+      {section === 'certificates' && <OrganizerCertificatesSection />}
 
       {section === 'teams' && (
         <div className="space-y-4">
@@ -671,6 +852,23 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
             className="space-y-4"
             onSubmit={async (e) => {
               e.preventDefault();
+              const check = validateLimitReduction(
+                editing.maxParticipants,
+                Boolean(editing.unlimitedParticipants),
+                editing.registeredCount || 0,
+                editing.reservedCount || 0,
+              );
+              if (!check.ok) {
+                showToast(
+                  pickText(lang, {
+                    ru: `Нельзя уменьшить лимит ниже занятых мест (${check.minAllowed}).`,
+                    en: `Cannot reduce limit below occupied seats (${check.minAllowed}).`,
+                    uz: `Limitni band joylardan (${check.minAllowed}) kamaytirib bo‘lmaydi.`,
+                  }),
+                  'error',
+                );
+                return;
+              }
               setEditSaving(true);
               try {
                 await updateHackathon(editing.id, {
@@ -679,7 +877,26 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
                   location: editing.location,
                   status: editing.status,
                   prizePoolMinor: editing.prizePoolMinor,
+                  maxParticipants: editing.unlimitedParticipants ? 0 : editing.maxParticipants,
+                  minTeamSize: editing.minTeamSize,
+                  maxTeamSize: editing.maxTeamSize,
+                  registrationDeadline: editing.registrationDeadline,
                 });
+                if (systemCapabilities?.adminSdkConfigured) {
+                  await updateHackathonCapacity(editing.id, {
+                    maxParticipants: editing.unlimitedParticipants ? 0 : editing.maxParticipants,
+                    unlimitedParticipants: Boolean(editing.unlimitedParticipants),
+                    maxTeams: editing.maxTeams,
+                    minTeamSize: editing.minTeamSize,
+                    maxTeamSize: editing.maxTeamSize,
+                    participationMode: editing.participationMode,
+                    registrationOpenDate: editing.registrationOpenDate,
+                    registrationDeadline: editing.registrationDeadline,
+                    waitlistEnabled: editing.waitlistEnabled,
+                    approvalMode: editing.approvalMode,
+                    reservationTtlMinutes: editing.reservationTtlMinutes,
+                  });
+                }
                 setEditing(null);
                 showToast(
                   pickText(lang, { ru: 'Изменения сохранены.', en: 'Changes saved.', uz: "O‘zgarishlar saqlandi." }),
@@ -701,22 +918,85 @@ export function OrganizerDashboard({ subPath }: { subPath: string }) {
               value={editing.tagline}
               onChange={(e) => setEditing({ ...editing, tagline: e.target.value })}
             />
-            <Input
-              label={pickText(lang, { ru: 'Локация', en: 'Location', uz: 'Joylashuv' })}
-              value={editing.location}
-              onChange={(e) => setEditing({ ...editing, location: e.target.value })}
-            />
-            <Select
-              label={pickText(lang, { ru: 'Статус', en: 'Status', uz: 'Holat' })}
-              value={editing.status}
-              onChange={(e) => setEditing({ ...editing, status: e.target.value as HackathonStatus })}
-            >
-              {(['DRAFT', 'PUBLISHED', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED'] as HackathonStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {getHackathonStatusLabel(st, lang)}
-                </option>
-              ))}
-            </Select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label={pickText(lang, { ru: 'Локация', en: 'Location', uz: 'Joylashuv' })}
+                value={editing.location}
+                onChange={(e) => setEditing({ ...editing, location: e.target.value })}
+              />
+              <Select
+                label={pickText(lang, { ru: 'Статус', en: 'Status', uz: 'Holat' })}
+                value={editing.status}
+                onChange={(e) => setEditing({ ...editing, status: e.target.value as HackathonStatus })}
+              >
+                {(['DRAFT', 'PUBLISHED', 'REGISTRATION_OPEN', 'IN_PROGRESS', 'COMPLETED'] as HackathonStatus[]).map((st) => (
+                  <option key={st} value={st}>
+                    {getHackathonStatusLabel(st, lang)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="rounded-xl border border-[#00F0FF]/25 bg-[#0D0918] p-3.5 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-mono uppercase text-[#00F0FF]">
+                  {pickText(lang, { ru: 'Настройки участия', en: 'Participation Settings', uz: 'Ishtirok sozlamalari' })}
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editing.unlimitedParticipants)}
+                    onChange={(e) => setEditing({ ...editing, unlimitedParticipants: e.target.checked })}
+                    className="accent-[#00F0FF]"
+                  />
+                  {pickText(lang, { ru: 'Без ограничений', en: 'Unlimited', uz: 'Cheksiz' })}
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  type="number"
+                  min={Math.max(1, (editing.registeredCount || 0) + (editing.reservedCount || 0))}
+                  disabled={Boolean(editing.unlimitedParticipants)}
+                  label={pickText(lang, { ru: 'Макс. участников', en: 'Max participants', uz: 'Maks. ishtirokchilar' })}
+                  value={String(editing.maxParticipants)}
+                  onChange={(e) => setEditing({ ...editing, maxParticipants: Number(e.target.value) })}
+                />
+                <Input
+                  type="number"
+                  min="0"
+                  label={pickText(lang, { ru: 'Макс. команд', en: 'Max teams', uz: 'Maks. jamoalar' })}
+                  value={String(editing.maxTeams || 0)}
+                  onChange={(e) => setEditing({ ...editing, maxTeams: Number(e.target.value) })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <Select
+                  label={pickText(lang, { ru: 'Формат участия', en: 'Mode', uz: 'Format' })}
+                  value={editing.participationMode || 'BOTH'}
+                  onChange={(e) => setEditing({ ...editing, participationMode: e.target.value as 'INDIVIDUAL' | 'TEAM' | 'BOTH' })}
+                >
+                  <option value="BOTH">{pickText(lang, { ru: 'Оба формата', en: 'Both', uz: 'Ikkalasi' })}</option>
+                  <option value="INDIVIDUAL">{pickText(lang, { ru: 'Индивидуально', en: 'Individual', uz: 'Yakka' })}</option>
+                  <option value="TEAM">{pickText(lang, { ru: 'Команды', en: 'Team', uz: 'Jamoa' })}</option>
+                </Select>
+                <Select
+                  label={pickText(lang, { ru: 'Подтверждение', en: 'Approval', uz: 'Tasdiqlash' })}
+                  value={editing.approvalMode || 'AUTO'}
+                  onChange={(e) => setEditing({ ...editing, approvalMode: e.target.value as 'AUTO' | 'MANUAL' })}
+                >
+                  <option value="AUTO">{pickText(lang, { ru: 'Авто', en: 'Auto', uz: 'Avto' })}</option>
+                  <option value="MANUAL">{pickText(lang, { ru: 'Ручное', en: 'Manual', uz: 'Qo‘lda' })}</option>
+                </Select>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.waitlistEnabled)}
+                  onChange={(e) => setEditing({ ...editing, waitlistEnabled: e.target.checked })}
+                  className="accent-[#FF008C]"
+                />
+                {pickText(lang, { ru: 'Лист ожидания включён', en: 'Waitlist enabled', uz: 'Kutish navbati yoqilgan' })}
+              </label>
+            </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setEditing(null)}>
                 {t.common.cancel}

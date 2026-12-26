@@ -419,6 +419,13 @@ export function AppFooter() {
               <Link to="/pricing" className="hover:text-[#00F0FF] transition-colors">
                 {t.nav.pricing}
               </Link>
+              <Link to="/verify" className="hover:text-[#00F0FF] transition-colors">
+                {pickText(lang, {
+                  ru: 'Проверить сертификат',
+                  en: 'Verify Certificate',
+                  uz: 'Sertifikatni tekshirish',
+                })}
+              </Link>
             </div>
           </div>
 

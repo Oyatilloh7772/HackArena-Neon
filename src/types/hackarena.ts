@@ -83,7 +83,16 @@ export interface Hackathon {
   earlyBirdDiscountPct: number;
   prizePoolMinor: number;
   maxParticipants: number;
+  unlimitedParticipants?: boolean;
+  maxTeams?: number;
+  registeredTeamsCount?: number;
   registeredCount: number;
+  reservedCount?: number;
+  participationMode?: 'INDIVIDUAL' | 'TEAM' | 'BOTH';
+  registrationOpenDate?: string;
+  waitlistEnabled?: boolean;
+  approvalMode?: 'AUTO' | 'MANUAL';
+  reservationTtlMinutes?: number;
   maxTeamSize: number;
   minTeamSize: number;
   rules: string;
@@ -94,6 +103,18 @@ export interface Hackathon {
   faq?: HackathonFaqItem[];
   contactEmail?: string;
   allowLateEdits?: boolean;
+  certificateEnabled?: boolean;
+  certificateRequirements?: CertificateRequirement[];
+  certificateDefaultType?: CertificateType;
+  certificateTemplateId?: string;
+  certificateOrganizationName?: string;
+  certificateOrganizationLogoUrl?: string;
+  certificateSignatoryName?: string;
+  certificateSignatoryTitle?: string;
+  certificateSignatorySignatureUrl?: string;
+  certificateIssueDate?: string;
+  verifiedDuration?: string;
+  city?: string;
   featured: boolean;
   createdAt: string;
   updatedAt: string;
@@ -114,9 +135,12 @@ export interface RegistrationRecord {
   hackathonTitle: string;
   userEmail: string;
   userName: string;
+  legalNameLatin?: string;
   participationType: ParticipationType;
+  participantCount?: number;
   teamId?: string;
   teamName?: string;
+  teamMemberIds?: string[];
   tier: RegistrationTier;
   couponCode?: string;
   currency: CurrencyCode;
@@ -129,7 +153,12 @@ export interface RegistrationRecord {
   paymentStatus: PaymentStatus;
   paymentId?: string;
   invoiceNumber: string;
-  status: 'PENDING_PAYMENT' | 'CONFIRMED' | 'CANCELLED' | 'REFUNDED';
+  status: 'PENDING_PAYMENT' | 'PENDING_APPROVAL' | 'CONFIRMED' | 'CANCELLED' | 'REFUNDED';
+  checkedIn?: boolean;
+  checkedInAt?: string;
+  reservationId?: string;
+  reservationExpiresAt?: string;
+  waitlistPromoted?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -235,7 +264,7 @@ export interface NotificationItem {
   userId: string;
   title: string;
   message: string;
-  type: 'REGISTRATION' | 'PAYMENT' | 'TEAM' | 'DEADLINE' | 'SYSTEM' | 'RESULT';
+  type: 'REGISTRATION' | 'PAYMENT' | 'TEAM' | 'DEADLINE' | 'SYSTEM' | 'RESULT' | 'WAITLIST' | 'CERTIFICATE';
   read: boolean;
   createdAt: string;
 }
@@ -283,4 +312,166 @@ export interface PlatformSettings {
   allowRegistrations: boolean;
   supportedLanguages: LanguageCode[];
   announcement: string;
+}
+
+// --- Capacity, Waitlist & Seat Reservations ---
+export interface WaitlistEntry {
+  id: string;
+  hackathonId: string;
+  hackathonTitle: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  participationType: ParticipationType;
+  seatCount: number;
+  teamName?: string;
+  position: number;
+  status: 'WAITING' | 'NOTIFIED' | 'REGISTERED' | 'CANCELLED' | 'EXPIRED';
+  notifiedAt?: string;
+  expiresAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SeatReservation {
+  id: string;
+  hackathonId: string;
+  registrationId: string;
+  userId: string;
+  seatCount: number;
+  teamCount: number;
+  status: 'ACTIVE' | 'CONVERTED' | 'EXPIRED' | 'RELEASED';
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- Certificates (Design #03: Modern International) ---
+export type CertificateType =
+  | 'PARTICIPATION'
+  | 'COMPLETION'
+  | 'ACHIEVEMENT'
+  | 'EXCELLENCE'
+  | 'FIRST_PLACE'
+  | 'SECOND_PLACE'
+  | 'THIRD_PLACE'
+  | 'FINALIST'
+  | 'MENTOR'
+  | 'JUDGE'
+  | 'ORGANIZER';
+
+export type CertificateStatus = 'VERIFIED' | 'REVOKED' | 'REPLACED';
+
+export type CertificateRequirement =
+  | 'CHECKED_IN'
+  | 'PROJECT_SUBMITTED'
+  | 'EVENT_COMPLETED'
+  | 'FINALIST'
+  | 'WINNER'
+  | 'MANUAL_APPROVAL';
+
+export interface CertificateTemplate {
+  id: string;
+  hackathonId: string;
+  organizerId: string;
+  organizationName: string;
+  organizationLogoUrl?: string;
+  signatoryName: string;
+  signatoryTitle: string;
+  signatorySignatureUrl?: string;
+  signatoryConsent: boolean;
+  defaultType: CertificateType;
+  requirements: CertificateRequirement[];
+  issueDate: string;
+  verifiedDuration?: string;
+  updatedAt: string;
+}
+
+export interface CertificateCorrectionRequest {
+  requestedName: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  requestedAt: string;
+  resolvedAt?: string;
+}
+
+export interface CertificateRecord {
+  id: string;
+  certificateNumber: string; // e.g. HA-2027-A7K9M2PX
+  publicVerificationId: string; // Unpredictable 24-char public URL token
+  hackathonId: string;
+  hackathonTitle: string;
+  organizerId: string;
+  organizerName: string;
+  organizationLogoUrl?: string;
+  recipientUserId: string;
+  recipientFullName: string; // Confirmed Latin spelling snapshot
+  recipientRole: string;
+  projectName?: string;
+  city?: string;
+  country?: string;
+  startDate: string;
+  endDate: string;
+  verifiedDuration?: string;
+  issueDate: string;
+  type: CertificateType;
+  achievementText?: string;
+  authorizedSignatoryName: string;
+  authorizedSignatoryTitle?: string;
+  signatureImageUrl?: string;
+  verificationUrl: string;
+  status: CertificateStatus;
+  publishRecipientName: boolean;
+  publishProjectName: boolean;
+  showInProfile?: boolean;
+  eligibilityReason: CertificateRequirement;
+  revokedReason?: string;
+  revokedAt?: string;
+  replacesCertificateId?: string;
+  replacedByCertificateId?: string;
+  batchId?: string;
+  correctionRequest?: CertificateCorrectionRequest;
+  issuedByUserId: string;
+  issuedAt: string;
+  updatedAt: string;
+}
+
+export interface CertificateAuditLog {
+  id: string;
+  certificateId: string;
+  certificateNumber: string;
+  hackathonId: string;
+  actorId: string;
+  actorEmail: string;
+  action: 'ISSUED' | 'BULK_ISSUED' | 'REVOKED' | 'REISSUED' | 'CORRECTION_REQUESTED' | 'CORRECTION_RESOLVED';
+  reason?: string;
+  batchId?: string;
+  createdAt: string;
+}
+
+export interface PublicCertificateVerification {
+  status: CertificateStatus | 'NOT_FOUND';
+  certificateNumber?: string;
+  publicVerificationId?: string;
+  recipientName?: string;
+  type?: CertificateType;
+  typeHeading?: string;
+  hackathonTitle?: string;
+  organizerName?: string;
+  organizationLogoUrl?: string;
+  startDate?: string;
+  endDate?: string;
+  verifiedDuration?: string;
+  issueDate?: string;
+  achievementText?: string;
+  projectName?: string;
+  city?: string;
+  country?: string;
+  recipientRole?: string;
+  authorizedSignatoryName?: string;
+  authorizedSignatoryTitle?: string;
+  revokedReason?: string;
+  replacedByCertificateNumber?: string;
+  replacedByPublicId?: string;
+  verificationUrl?: string;
 }

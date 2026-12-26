@@ -9,6 +9,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import {
+  Award,
   BarChart3,
   Bell,
   Calendar,
@@ -31,6 +32,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { DashboardShell, type SidebarNavItem } from './DashboardShell.tsx';
+import { AdminCertificatesSection } from './AdminCertificatesSection.tsx';
 import {
   Badge,
   Button,
@@ -113,6 +115,7 @@ export function AdminDashboard({ subPath }: { subPath: string }) {
     { to: '/admin/teams', label: pickText(lang, { ru: 'Команды', en: 'Teams', uz: 'Jamoalar' }), icon: <Users className="w-4 h-4" /> },
     { to: '/admin/projects', label: pickText(lang, { ru: 'Проекты', en: 'Projects', uz: 'Loyihalar' }), icon: <FolderGit2 className="w-4 h-4" /> },
     { to: '/admin/registrations', label: pickText(lang, { ru: 'Регистрации', en: 'Registrations', uz: 'Arizalar' }), icon: <FileText className="w-4 h-4" /> },
+    { to: '/admin/certificates', label: pickText(lang, { ru: 'Сертификаты', en: 'Certificates', uz: 'Sertifikatlar' }), icon: <Award className="w-4 h-4" /> },
     { to: '/admin/payments', label: pickText(lang, { ru: 'Платежи', en: 'Payments', uz: "To‘lovlar" }), icon: <CreditCard className="w-4 h-4" /> },
     { to: '/admin/refunds', label: pickText(lang, { ru: 'Возвраты', en: 'Refunds', uz: 'Qaytarishlar' }), icon: <RotateCcw className="w-4 h-4" /> },
     { to: '/admin/payouts', label: pickText(lang, { ru: 'Выплаты', en: 'Payouts', uz: 'Yechib olish' }), icon: <Wallet className="w-4 h-4" /> },
@@ -875,6 +878,8 @@ export function AdminDashboard({ subPath }: { subPath: string }) {
           </form>
         </Card>
       )}
+
+      {section === 'certificates' && <AdminCertificatesSection />}
 
       <ConfirmDialog
         open={Boolean(confirmState)}

@@ -18,6 +18,10 @@ import type {
   AccountStatus,
   AuditLogItem,
   CategoryItem,
+  CertificateAuditLog,
+  CertificateRecord,
+  CertificateRequirement,
+  CertificateType,
   CouponItem,
   EvaluationRecord,
   Hackathon,
@@ -32,7 +36,44 @@ import type {
   TeamRecord,
   UserProfile,
   UserRole,
+  WaitlistEntry,
 } from '../types/hackarena.ts';
+
+export interface SystemCapabilities {
+  adminSdkConfigured: boolean;
+  adminSdkReason: string | null;
+  projectId: string;
+  databaseId: string;
+  publicBaseUrl: string;
+}
+
+export interface ApiResult<T = Record<string, unknown>> {
+  ok: boolean;
+  status: number;
+  data?: T;
+  error?: string;
+}
+
+export interface IssueCertificatePayload {
+  hackathonId: string;
+  recipientUserId: string;
+  recipientFullName: string;
+  recipientRole?: string;
+  projectName?: string;
+  type: CertificateType;
+  achievementText?: string;
+  authorizedSignatoryName: string;
+  authorizedSignatoryTitle?: string;
+  organizationName: string;
+  organizationLogoUrl?: string;
+  signatureImageUrl?: string;
+  verifiedDuration?: string;
+  issueDate?: string;
+  publishRecipientName?: boolean;
+  publishProjectName?: boolean;
+  manualApproval?: boolean;
+  requirements?: CertificateRequirement[];
+}
 
 const DEFAULT_SETTINGS: PlatformSettings = {
   platformName: 'HackArena',
@@ -71,6 +112,10 @@ interface DataContextValue {
   coupons: CouponItem[];
   payouts: PayoutItem[];
   users: UserProfile[];
+  waitlists: WaitlistEntry[];
+  certificates: CertificateRecord[];
+  certificateAuditLogs: CertificateAuditLog[];
+  systemCapabilities: SystemCapabilities | null;
   settings: PlatformSettings;
   favorites: string[];
   loadingPublic: boolean;
@@ -89,6 +134,73 @@ interface DataContextValue {
   createCategory: (cat: Omit<CategoryItem, 'id' | 'hackathonCount'>) => Promise<CategoryItem>;
   deleteCategory: (id: string) => Promise<void>;
   recordFreeRegistration: (reg: RegistrationRecord) => Promise<void>;
+  registerForHackathonAtomic: (
+    hackathonId: string,
+    payload: {
+      participationType: 'INDIVIDUAL' | 'TEAM';
+      teamId?: string;
+      teamName?: string;
+      teamMemberIds?: string[];
+      tier?: 'STANDARD' | 'EARLY_BIRD' | 'VIP';
+      couponCode?: string;
+      legalNameLatin?: string;
+      userName: string;
+      userEmail: string;
+      isPaid?: boolean;
+      paymentProvider?: 'FREE' | 'STRIPE' | 'PAYPAL' | 'CLICK' | 'PAYME' | 'UZUM';
+    },
+  ) => Promise<ApiResult<{ registration: RegistrationRecord; registeredCount: number; reservedCount: number; registeredTeamsCount: number }>>;
+  joinWaitlistAtomic: (
+    hackathonId: string,
+    payload: {
+      participationType?: 'INDIVIDUAL' | 'TEAM';
+      seatCount?: number;
+      teamName?: string;
+      userName: string;
+      userEmail: string;
+    },
+  ) => Promise<ApiResult<{ alreadyQueued: boolean; entry: WaitlistEntry }>>;
+  cancelRegistrationAtomic: (
+    hackathonId: string,
+    registrationId?: string,
+  ) => Promise<ApiResult<{ releasedSeats: number; registeredCount: number; reservedCount: number; promotedUserId: string | null }>>;
+  updateHackathonCapacity: (
+    hackathonId: string,
+    payload: {
+      maxParticipants: number;
+      unlimitedParticipants: boolean;
+      maxTeams?: number;
+      minTeamSize?: number;
+      maxTeamSize?: number;
+      participationMode?: 'INDIVIDUAL' | 'TEAM' | 'BOTH';
+      registrationOpenDate?: string;
+      registrationDeadline?: string;
+      waitlistEnabled?: boolean;
+      approvalMode?: 'AUTO' | 'MANUAL';
+      reservationTtlMinutes?: number;
+    },
+  ) => Promise<ApiResult<{ updated: Partial<Hackathon> }>>;
+  toggleRegistrationCheckIn: (hackathonId: string, regId: string, checkedIn: boolean) => Promise<ApiResult>;
+  decideRegistrationApproval: (
+    hackathonId: string,
+    regId: string,
+    decision: 'APPROVE' | 'REJECT',
+  ) => Promise<ApiResult>;
+  issueCertificate: (payload: IssueCertificatePayload) => Promise<ApiResult<{ certificate: CertificateRecord }>>;
+  bulkIssueCertificates: (
+    recipients: IssueCertificatePayload[],
+  ) => Promise<ApiResult<{ batchId: string; issuedCount: number; skipped: { recipientUserId: string; reason: string }[]; issued: CertificateRecord[] }>>;
+  revokeCertificate: (certificateId: string, reason: string) => Promise<ApiResult>;
+  reissueCertificate: (
+    certificateId: string,
+    patch: { recipientFullName?: string; recipientRole?: string; projectName?: string; type?: CertificateType; achievementText?: string },
+  ) => Promise<ApiResult<{ certificate: CertificateRecord; replacedId: string }>>;
+  requestCertificateCorrection: (
+    certificateId: string,
+    requestedName: string,
+    reason: string,
+  ) => Promise<ApiResult>;
+  toggleCertificateInProfile: (certificateId: string) => void;
   refundPayment: (paymentId: string) => Promise<{ ok: boolean; error?: string }>;
   createTeam: (team: Omit<TeamRecord, 'id' | 'inviteCode' | 'createdAt' | 'updatedAt'>) => Promise<TeamRecord>;
   joinTeamByCode: (inviteCode: string, userId: string, userName?: string) => Promise<{ ok: boolean; message: string }>;
@@ -224,12 +336,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [coupons, setCoupons] = useState<CouponItem[]>([]);
   const [payouts, setPayouts] = useState<PayoutItem[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [waitlists, setWaitlists] = useState<WaitlistEntry[]>([]);
+  const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
+  const [certificateAuditLogs, setCertificateAuditLogs] = useState<CertificateAuditLog[]>([]);
+  const [systemCapabilities, setSystemCapabilities] = useState<SystemCapabilities | null>(null);
   const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_SETTINGS);
   const [favorites, setFavorites] = useState<string[]>(() => readLocalFavorites('guest'));
   const [teamChats, setTeamChats] = useState<Record<string, TeamMessage[]>>({});
   const [loadingPublic, setLoadingPublic] = useState(true);
   const [loadingPrivate, setLoadingPrivate] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/system/capabilities', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((caps) => {
+        if (caps) setSystemCapabilities(caps as SystemCapabilities);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setFavorites(readLocalFavorites(firebaseUser?.uid || 'guest'));
@@ -320,6 +445,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setCoupons([]);
       setPayouts([]);
       setUsers([]);
+      setWaitlists([]);
+      setCertificates([]);
+      setCertificateAuditLogs([]);
       return;
     }
 
@@ -453,6 +581,57 @@ export function DataProvider({ children }: { children: ReactNode }) {
       } else {
         setUsers([]);
         setAuditLogs([]);
+      }
+
+      // Waitlists (silently degrades if proposed rules are not deployed yet)
+      tasks.push(
+        getDocs(
+          isAdmin
+            ? query(collection(db, 'waitlists'), limit(150))
+            : query(collection(db, 'waitlists'), where('userId', '==', uid), limit(50)),
+        )
+          .then((snap) =>
+            setWaitlists(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WaitlistEntry, 'id'>) })),
+            ),
+          )
+          .catch(() => setWaitlists([])),
+      );
+
+      // Certificates (silently degrades if proposed rules are not deployed yet)
+      tasks.push(
+        getDocs(
+          isAdmin
+            ? query(collection(db, 'certificates'), limit(200))
+            : isOrganizer
+              ? query(collection(db, 'certificates'), where('organizerId', '==', uid), limit(150))
+              : query(collection(db, 'certificates'), where('recipientUserId', '==', uid), limit(100)),
+        )
+          .then((snap) =>
+            setCertificates(
+              snap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<CertificateRecord, 'id'>) }))
+                .sort((a, b) => (b.issuedAt || '').localeCompare(a.issuedAt || '')),
+            ),
+          )
+          .catch(() => setCertificates([])),
+      );
+
+      // Certificate Audit Logs (admin/organizer only)
+      if (isAdmin || isOrganizer) {
+        tasks.push(
+          getDocs(query(collection(db, 'certificateAuditLogs'), limit(100)))
+            .then((snap) =>
+              setCertificateAuditLogs(
+                snap.docs
+                  .map((d) => ({ id: d.id, ...(d.data() as Omit<CertificateAuditLog, 'id'>) }))
+                  .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+              ),
+            )
+            .catch(() => setCertificateAuditLogs([])),
+        );
+      } else {
+        setCertificateAuditLogs([]);
       }
 
       await Promise.all(tasks);
@@ -623,6 +802,289 @@ export function DataProvider({ children }: { children: ReactNode }) {
       id,
       `${reg.userEmail} registered for ${reg.hackathonTitle} (FREE).`,
     ).catch(() => {});
+  };
+
+  // --- Authenticated server API helper for atomic capacity & certificates ---
+  const callAuthedApi = useCallback(
+    async <T = Record<string, unknown>>(
+      url: string,
+      method: 'POST' | 'GET',
+      body?: Record<string, unknown>,
+    ): Promise<ApiResult<T>> => {
+      if (!firebaseUser) return { ok: false, status: 401, error: 'AUTH_REQUIRED' };
+      const token = await getIdToken();
+      if (!token) return { ok: false, status: 401, error: 'AUTH_REQUIRED' };
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+        if (!res.ok) {
+          return {
+            ok: false,
+            status: res.status,
+            error: json.error || 'REQUEST_FAILED',
+            data: json,
+          };
+        }
+        return { ok: true, status: res.status, data: json };
+      } catch {
+        return { ok: false, status: 0, error: 'NETWORK_ERROR' };
+      }
+    },
+    [firebaseUser, getIdToken],
+  );
+
+  const registerForHackathonAtomic: DataContextValue['registerForHackathonAtomic'] = async (
+    hackathonId,
+    payload,
+  ) => {
+    const res = await callAuthedApi<{
+      registration: RegistrationRecord;
+      registeredCount: number;
+      reservedCount: number;
+      registeredTeamsCount: number;
+    }>(`/api/hackathons/${encodeURIComponent(hackathonId)}/register`, 'POST', payload);
+    if (res.ok && res.data) {
+      setRegistrations((prev) => [res.data!.registration, ...prev]);
+      setHackathons((prev) =>
+        prev.map((h) =>
+          h.id === hackathonId
+            ? {
+                ...h,
+                registeredCount: res.data!.registeredCount,
+                reservedCount: res.data!.reservedCount,
+                registeredTeamsCount: res.data!.registeredTeamsCount,
+              }
+            : h,
+        ),
+      );
+      setWaitlists((prev) =>
+        prev.map((w) =>
+          w.hackathonId === hackathonId && w.userId === firebaseUser?.uid
+            ? { ...w, status: 'REGISTERED' }
+            : w,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const joinWaitlistAtomic: DataContextValue['joinWaitlistAtomic'] = async (hackathonId, payload) => {
+    const res = await callAuthedApi<{ alreadyQueued: boolean; entry: WaitlistEntry }>(
+      `/api/hackathons/${encodeURIComponent(hackathonId)}/waitlist`,
+      'POST',
+      payload,
+    );
+    if (res.ok && res.data?.entry) {
+      const entry = res.data.entry;
+      setWaitlists((prev) => {
+        const exists = prev.some((w) => w.id === entry.id);
+        return exists ? prev.map((w) => (w.id === entry.id ? entry : w)) : [entry, ...prev];
+      });
+    }
+    return res;
+  };
+
+  const cancelRegistrationAtomic: DataContextValue['cancelRegistrationAtomic'] = async (
+    hackathonId,
+    registrationId,
+  ) => {
+    const res = await callAuthedApi<{
+      releasedSeats: number;
+      registeredCount: number;
+      reservedCount: number;
+      promotedUserId: string | null;
+    }>(`/api/hackathons/${encodeURIComponent(hackathonId)}/cancel-registration`, 'POST', {
+      registrationId,
+    });
+    if (res.ok && res.data) {
+      setRegistrations((prev) =>
+        prev.map((r) =>
+          (registrationId ? r.id === registrationId : r.hackathonId === hackathonId && r.userId === firebaseUser?.uid)
+            ? { ...r, status: 'CANCELLED' }
+            : r,
+        ),
+      );
+      setHackathons((prev) =>
+        prev.map((h) =>
+          h.id === hackathonId
+            ? {
+                ...h,
+                registeredCount: res.data!.registeredCount,
+                reservedCount: res.data!.reservedCount,
+              }
+            : h,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const updateHackathonCapacity: DataContextValue['updateHackathonCapacity'] = async (
+    hackathonId,
+    payload,
+  ) => {
+    const res = await callAuthedApi<{ updated: Partial<Hackathon> }>(
+      `/api/hackathons/${encodeURIComponent(hackathonId)}/capacity`,
+      'POST',
+      payload,
+    );
+    if (res.ok && res.data?.updated) {
+      setHackathons((prev) =>
+        prev.map((h) => (h.id === hackathonId ? { ...h, ...res.data!.updated } : h)),
+      );
+    }
+    return res;
+  };
+
+  const toggleRegistrationCheckIn: DataContextValue['toggleRegistrationCheckIn'] = async (
+    hackathonId,
+    regId,
+    checkedIn,
+  ) => {
+    const res = await callAuthedApi(
+      `/api/hackathons/${encodeURIComponent(hackathonId)}/registrations/${encodeURIComponent(regId)}/check-in`,
+      'POST',
+      { checkedIn },
+    );
+    if (res.ok) {
+      setRegistrations((prev) =>
+        prev.map((r) =>
+          r.id === regId
+            ? { ...r, checkedIn, checkedInAt: checkedIn ? new Date().toISOString() : '' }
+            : r,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const decideRegistrationApproval: DataContextValue['decideRegistrationApproval'] = async (
+    hackathonId,
+    regId,
+    decision,
+  ) => {
+    const res = await callAuthedApi(
+      `/api/hackathons/${encodeURIComponent(hackathonId)}/registrations/${encodeURIComponent(regId)}/approve`,
+      'POST',
+      { decision },
+    );
+    if (res.ok) {
+      const nextStatus = decision === 'REJECT' ? 'CANCELLED' : 'CONFIRMED';
+      setRegistrations((prev) =>
+        prev.map((r) => (r.id === regId ? { ...r, status: nextStatus } : r)),
+      );
+    }
+    return res;
+  };
+
+  const issueCertificate: DataContextValue['issueCertificate'] = async (payload) => {
+    const res = await callAuthedApi<{ certificate: CertificateRecord }>(
+      '/api/certificates/issue',
+      'POST',
+      payload as unknown as Record<string, unknown>,
+    );
+    if (res.ok && res.data?.certificate) {
+      setCertificates((prev) => [res.data!.certificate, ...prev]);
+    }
+    return res;
+  };
+
+  const bulkIssueCertificates: DataContextValue['bulkIssueCertificates'] = async (recipients) => {
+    const res = await callAuthedApi<{
+      batchId: string;
+      issuedCount: number;
+      skipped: { recipientUserId: string; reason: string }[];
+      issued: CertificateRecord[];
+    }>('/api/certificates/bulk-issue', 'POST', { recipients });
+    if (res.ok && res.data?.issued?.length) {
+      setCertificates((prev) => [...res.data!.issued, ...prev]);
+    }
+    return res;
+  };
+
+  const revokeCertificate: DataContextValue['revokeCertificate'] = async (certificateId, reason) => {
+    const res = await callAuthedApi(
+      `/api/certificates/${encodeURIComponent(certificateId)}/revoke`,
+      'POST',
+      { reason },
+    );
+    if (res.ok) {
+      const now = new Date().toISOString();
+      setCertificates((prev) =>
+        prev.map((c) =>
+          c.id === certificateId
+            ? { ...c, status: 'REVOKED', revokedReason: reason, revokedAt: now, updatedAt: now }
+            : c,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const reissueCertificate: DataContextValue['reissueCertificate'] = async (
+    certificateId,
+    patch,
+  ) => {
+    const res = await callAuthedApi<{ certificate: CertificateRecord; replacedId: string }>(
+      `/api/certificates/${encodeURIComponent(certificateId)}/reissue`,
+      'POST',
+      patch as Record<string, unknown>,
+    );
+    if (res.ok && res.data?.certificate) {
+      const next = res.data.certificate;
+      setCertificates((prev) => [
+        next,
+        ...prev.map((c) =>
+          c.id === certificateId
+            ? { ...c, status: 'REPLACED' as const, replacedByCertificateId: next.id }
+            : c,
+        ),
+      ]);
+    }
+    return res;
+  };
+
+  const requestCertificateCorrection: DataContextValue['requestCertificateCorrection'] = async (
+    certificateId,
+    requestedName,
+    reason,
+  ) => {
+    const res = await callAuthedApi(
+      `/api/certificates/${encodeURIComponent(certificateId)}/request-correction`,
+      'POST',
+      { requestedName, reason },
+    );
+    if (res.ok) {
+      setCertificates((prev) =>
+        prev.map((c) =>
+          c.id === certificateId
+            ? {
+                ...c,
+                correctionRequest: {
+                  requestedName,
+                  reason,
+                  status: 'PENDING',
+                  requestedAt: new Date().toISOString(),
+                },
+              }
+            : c,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const toggleCertificateInProfile = (certificateId: string) => {
+    setCertificates((prev) =>
+      prev.map((c) => (c.id === certificateId ? { ...c, showInProfile: !c.showInProfile } : c)),
+    );
   };
 
   const refundPayment = async (paymentId: string): Promise<{ ok: boolean; error?: string }> => {
@@ -1094,6 +1556,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         coupons,
         payouts,
         users,
+        waitlists,
+        certificates,
+        certificateAuditLogs,
+        systemCapabilities,
         settings,
         favorites,
         loadingPublic,
@@ -1112,6 +1578,18 @@ export function DataProvider({ children }: { children: ReactNode }) {
         createCategory,
         deleteCategory,
         recordFreeRegistration,
+        registerForHackathonAtomic,
+        joinWaitlistAtomic,
+        cancelRegistrationAtomic,
+        updateHackathonCapacity,
+        toggleRegistrationCheckIn,
+        decideRegistrationApproval,
+        issueCertificate,
+        bulkIssueCertificates,
+        revokeCertificate,
+        reissueCertificate,
+        requestCertificateCorrection,
+        toggleCertificateInProfile,
         refundPayment,
         createTeam,
         joinTeamByCode,

@@ -29,6 +29,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DashboardShell, type SidebarNavItem } from './DashboardShell.tsx';
+import { UserCertificatesSection } from './UserCertificatesSection.tsx';
 import { Link } from './RouterLink.tsx';
 import {
   Badge,
@@ -74,6 +75,7 @@ export function UserDashboard({ subPath }: { subPath: string }) {
     teams: allTeams,
     submissions: allSubmissions,
     notifications: allNotifications,
+    waitlists: allWaitlists,
     favorites,
     toggleFavorite,
     markNotificationRead,
@@ -112,6 +114,10 @@ export function UserDashboard({ subPath }: { subPath: string }) {
   const notifications = useMemo(
     () => allNotifications.filter((n) => n.userId === uid || n.userId === 'all'),
     [allNotifications, uid],
+  );
+  const myWaitlists = useMemo(
+    () => allWaitlists.filter((w) => w.userId === uid && (w.status === 'WAITING' || w.status === 'NOTIFIED')),
+    [allWaitlists, uid],
   );
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -157,10 +163,11 @@ export function UserDashboard({ subPath }: { subPath: string }) {
     { to: '/dashboard', label: pickText(lang, { ru: 'Обзор', en: 'Overview', uz: 'Umumiy' }), icon: <LayoutDashboard className="w-4 h-4" /> },
     { to: '/dashboard/profile', label: pickText(lang, { ru: 'Мой профиль', en: 'My Profile', uz: 'Profilim' }), icon: <User className="w-4 h-4" /> },
     { to: '/dashboard/hackathons', label: pickText(lang, { ru: 'Мои хакатоны', en: 'My Hackathons', uz: 'Xakatonlarim' }), icon: <Calendar className="w-4 h-4" /> },
+    { to: '/dashboard/certificates', label: pickText(lang, { ru: 'Мои сертификаты', en: 'My Certificates', uz: 'Sertifikatlarim' }), icon: <Award className="w-4 h-4" /> },
     { to: '/dashboard/teams', label: pickText(lang, { ru: 'Мои команды', en: 'My Teams', uz: 'Jamoalarim' }), icon: <Users className="w-4 h-4" /> },
     { to: '/dashboard/projects', label: pickText(lang, { ru: 'Мои проекты', en: 'My Projects', uz: 'Loyihalarim' }), icon: <FolderGit2 className="w-4 h-4" /> },
     { to: '/dashboard/favorites', label: pickText(lang, { ru: 'Избранное', en: 'Favorites', uz: 'Sevimlilar' }), icon: <Heart className="w-4 h-4" /> },
-    { to: '/dashboard/achievements', label: pickText(lang, { ru: 'Достижения', en: 'Achievements', uz: 'Yutuqlar' }), icon: <Award className="w-4 h-4" /> },
+    { to: '/dashboard/achievements', label: pickText(lang, { ru: 'Достижения', en: 'Achievements', uz: 'Yutuqlar' }), icon: <Trophy className="w-4 h-4" /> },
     { to: '/dashboard/leaderboard', label: pickText(lang, { ru: 'Рейтинг', en: 'Leaderboard', uz: 'Reyting' }), icon: <Trophy className="w-4 h-4" /> },
     { to: '/dashboard/payments', label: pickText(lang, { ru: 'Платежи', en: 'Payments', uz: "To‘lovlar" }), icon: <CreditCard className="w-4 h-4" /> },
     { to: '/dashboard/invoices', label: pickText(lang, { ru: 'Счета', en: 'Invoices', uz: 'Hisob-fakturalar' }), icon: <FileText className="w-4 h-4" /> },
@@ -796,8 +803,39 @@ export function UserDashboard({ subPath }: { subPath: string }) {
               },
             ]}
           />
+
+          {myWaitlists.length > 0 && (
+            <Card className="p-5 space-y-3 border-[#FF008C]/35">
+              <h2 className="font-display text-lg font-bold text-white">
+                {pickText(lang, { ru: 'Лист ожидания', en: 'Waitlist Queue', uz: 'Kutish navbati' })}
+              </h2>
+              <div className="divide-y divide-white/10">
+                {myWaitlists.map((w) => (
+                  <div key={w.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <div>
+                      <div className="font-semibold text-white">{w.hackathonTitle}</div>
+                      <div className="text-xs font-mono text-[#B9B5CC]">
+                        {pickText(lang, {
+                          ru: `Позиция в очереди: #${w.position}`,
+                          en: `Queue position: #${w.position}`,
+                          uz: `Navbatdagi o‘rin: #${w.position}`,
+                        })}
+                      </div>
+                    </div>
+                    <Badge tone={w.status === 'NOTIFIED' ? 'success' : 'warning'}>
+                      {w.status === 'NOTIFIED'
+                        ? pickText(lang, { ru: 'Место освободилось!', en: 'Seat offered!', uz: "Joy bo‘shadi!" })
+                        : pickText(lang, { ru: 'В очереди', en: 'Waiting', uz: 'Navbatda' })}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       )}
+
+      {section === 'certificates' && <UserCertificatesSection />}
 
       {section === 'teams' && (
         <div className="space-y-6">

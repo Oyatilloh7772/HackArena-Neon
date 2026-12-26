@@ -50,6 +50,9 @@ const JudgePortal = lazy(() =>
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard.tsx').then((m) => ({ default: m.AdminDashboard })),
 );
+const VerifyCertificatePage = lazy(() =>
+  import('./components/VerifyCertificatePage.tsx').then((m) => ({ default: m.VerifyCertificatePage })),
+);
 
 function RouteLoading({ fullScreen = false }: { fullScreen?: boolean }) {
   const { lang } = useI18n();
@@ -170,6 +173,14 @@ function AppRoutes() {
     page = <AuthPage mode="forgot" />;
   } else if (cleanPath === '/verify-email') {
     page = <AuthPage mode="verify" />;
+  } else if (cleanPath === '/verify') {
+    page = <VerifyCertificatePage />;
+  } else if (cleanPath.startsWith('/verify/')) {
+    page = (
+      <VerifyCertificatePage
+        certificateId={decodeURIComponent(cleanPath.slice('/verify/'.length))}
+      />
+    );
   }
 
   return (
