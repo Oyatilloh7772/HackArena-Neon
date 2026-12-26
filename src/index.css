@@ -1,0 +1,301 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Exo 2", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-neon-bg: #07050F;
+  --color-neon-bg-alt: #0D0918;
+  --color-neon-card: #121020;
+  --color-neon-pink: #FF008C;
+  --color-neon-cyan: #00F0FF;
+  --color-neon-purple: #8B5CF6;
+  --color-neon-text: #FFFFFF;
+  --color-neon-muted: #B9B5CC;
+  --color-neon-success: #00E5A0;
+  --color-neon-error: #FF416C;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-primary: #07050F;
+  --bg-secondary: #0D0918;
+  --bg-card: #121020;
+  --accent-pink: #FF008C;
+  --accent-cyan: #00F0FF;
+  --accent-purple: #8B5CF6;
+  --text-primary: #FFFFFF;
+  --text-secondary: #B9B5CC;
+  --status-success: #00E5A0;
+  --status-error: #FF416C;
+}
+
+html {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  scroll-behavior: smooth;
+  overflow-x: hidden;
+}
+
+body {
+  background-color: var(--bg-primary);
+  background-image:
+    radial-gradient(ellipse 65% 45% at 15% 10%, rgba(139, 92, 246, 0.14), transparent 60%),
+    radial-gradient(ellipse 55% 40% at 85% 20%, rgba(255, 0, 140, 0.1), transparent 60%),
+    radial-gradient(ellipse 60% 45% at 50% 90%, rgba(0, 240, 255, 0.06), transparent 65%);
+  background-attachment: fixed;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono, .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #07050F;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2A2146;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #FF008C;
+}
+
+/* Brand mark // HackArena with cyan & pink slanted neon bars */
+.neon-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  color: #FFFFFF;
+}
+
+.neon-logo-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.neon-logo-bars i {
+  display: block;
+  width: 4px;
+  height: 18px;
+  transform: skewX(-20deg);
+  border-radius: 1px;
+}
+
+.neon-logo-bars i:first-child {
+  background: #00F0FF;
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.65);
+}
+
+.neon-logo-bars i:last-child {
+  background: #FF008C;
+  box-shadow: 0 0 10px rgba(255, 0, 140, 0.65);
+}
+
+/* Glass card & subtle gradient hairline border */
+.neon-card {
+  background: linear-gradient(155deg, rgba(18, 16, 32, 0.92), rgba(13, 9, 24, 0.92));
+  border: 1px solid rgba(139, 92, 246, 0.24);
+  backdrop-filter: blur(12px);
+  transition: border-color 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+.neon-card:hover {
+  border-color: rgba(0, 240, 255, 0.45);
+}
+
+.neon-card-pink:hover {
+  border-color: rgba(255, 0, 140, 0.5);
+}
+
+/* Restrained Cyberpunk Glitch Hero Title */
+.neon-hero-title {
+  position: relative;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  text-transform: uppercase;
+  line-height: 0.98;
+  letter-spacing: -0.025em;
+  color: #FFFFFF;
+  text-shadow:
+    -2.5px 0 rgba(0, 240, 255, 0.85),
+    2.5px 1.5px rgba(255, 0, 140, 0.85);
+}
+
+.neon-hero-title::before,
+.neon-hero-title::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.neon-hero-title::before {
+  color: #00F0FF;
+  transform: translateX(-2px);
+  clip-path: inset(12% 0 65% 0);
+  animation: neon-glitch-a 6.5s infinite linear;
+}
+
+.neon-hero-title::after {
+  color: #FF008C;
+  transform: translateX(2px);
+  clip-path: inset(60% 0 18% 0);
+  animation: neon-glitch-b 6.5s infinite linear;
+}
+
+@keyframes neon-glitch-a {
+  0%, 91%, 100% { opacity: 0; transform: translateX(0); }
+  92% { opacity: 0.65; transform: translateX(-3px); }
+  94% { opacity: 0; transform: translateX(2px); }
+  96% { opacity: 0.45; transform: translateX(-2px); }
+  97% { opacity: 0; }
+}
+
+@keyframes neon-glitch-b {
+  0%, 92%, 100% { opacity: 0; transform: translateX(0); }
+  93% { opacity: 0.6; transform: translateX(3px); }
+  95% { opacity: 0; transform: translateX(-2px); }
+  97% { opacity: 0.4; transform: translateX(2px); }
+  98% { opacity: 0; }
+}
+
+/* Primary & secondary neon buttons */
+.neon-btn-primary {
+  background: linear-gradient(110deg, #FF008C 0%, #D9007B 55%, #8B5CF6 100%);
+  color: #FFFFFF;
+  box-shadow: 0 0 24px rgba(255, 0, 140, 0.3);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.neon-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+  box-shadow: 0 0 32px rgba(255, 0, 140, 0.48);
+  transform: translateY(-1px);
+}
+
+.neon-btn-secondary {
+  background: rgba(0, 240, 255, 0.06);
+  color: #00F0FF;
+  border: 1px solid rgba(0, 240, 255, 0.65);
+  box-shadow: inset 0 0 18px rgba(0, 240, 255, 0.08);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.neon-btn-secondary:hover:not(:disabled) {
+  background: rgba(0, 240, 255, 0.14);
+  box-shadow: 0 0 22px rgba(0, 240, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+/* Seamless Hero Android Mask */
+.hero-android-img {
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(ellipse 68% 68% at 52% 50%, #000 45%, rgba(0, 0, 0, 0.6) 66%, transparent 86%);
+  mask-image: radial-gradient(ellipse 68% 68% at 52% 50%, #000 45%, rgba(0, 0, 0, 0.6) 66%, transparent 86%);
+  filter: contrast(1.06) saturate(1.12);
+}
+
+/* Ambient geometric particles */
+@keyframes float-particle {
+  0%, 100% { transform: translateY(0px) rotate(0deg); opacity: 0.35; }
+  50% { transform: translateY(-14px) rotate(18deg); opacity: 0.85; }
+}
+
+.neon-particle {
+  animation: float-particle 7s ease-in-out infinite;
+}
+
+/* Subtle section reveal */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.reveal-in {
+  animation: fade-up 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Neon countdown timer */
+.neon-timer-box {
+  background: rgba(18, 16, 32, 0.78);
+  border: 1px solid rgba(255, 0, 140, 0.32);
+  box-shadow: 0 0 28px rgba(139, 92, 246, 0.15);
+  backdrop-filter: blur(10px);
+}
+
+.neon-timer-digit-pink {
+  color: #FF008C;
+  text-shadow: 0 0 18px rgba(255, 0, 140, 0.55);
+}
+
+.neon-timer-digit-cyan {
+  color: #00F0FF;
+  text-shadow: 0 0 18px rgba(0, 240, 255, 0.55);
+}
+
+/* Subtle diagonal geometric grid pattern */
+.neon-grid-bg {
+  background-image:
+    linear-gradient(rgba(139, 92, 246, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 240, 255, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Dashboard welcome banner */
+.neon-dashboard-banner {
+  background:
+    linear-gradient(100deg, rgba(7, 5, 15, 0.94) 15%, rgba(139, 92, 246, 0.28) 58%, rgba(7, 5, 15, 0.55) 100%),
+    url(/arena.webp) right 40% / 44% auto no-repeat,
+    #121020;
+  border: 1px solid rgba(139, 92, 246, 0.38);
+}
+
+@media (max-width: 768px) {
+  .neon-dashboard-banner {
+    background:
+      linear-gradient(115deg, rgba(7, 5, 15, 0.94) 30%, rgba(255, 0, 140, 0.18) 100%),
+      url(/arena.webp) right -40px center / auto 95% no-repeat,
+      #121020;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .neon-hero-title::before,
+  .neon-hero-title::after {
+    display: none;
+  }
+}
