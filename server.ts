@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
+  DEFAULT_PLATFORM_COMMISSION_PCT,
   calculateRegistrationPrice,
   generateInvoiceNumber,
   type CurrencyCode,
@@ -164,6 +165,18 @@ app.use('/api', (req, res, next) => {
 
 const processedWebhookEvents = new Map<string, { processedAt: string; status: PaymentStatus }>();
 
+function getServerPaymentConfig() {
+  const rawMode = (process.env.PAYMENT_MODE || 'test').trim().toLowerCase();
+  const paymentMode: 'test' | 'live' = rawMode === 'live' ? 'live' : 'test';
+  const paymentsEnabled = (process.env.PAYMENTS_ENABLED || 'false').trim().toLowerCase() === 'true';
+  const rawPct = Number(process.env.PLATFORM_COMMISSION_PERCENT ?? DEFAULT_PLATFORM_COMMISSION_PCT);
+  const commissionPct =
+    Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 50
+      ? Math.round(rawPct)
+      : DEFAULT_PLATFORM_COMMISSION_PCT;
+  return { paymentMode, paymentsEnabled, commissionPct };
+}
+
 function getProviderConfigStatus(providerId: PaymentProvider): {
   mode: 'LIVE' | 'UNCONFIGURED';
   configured: boolean;
@@ -181,6 +194,7 @@ app.get('/api/health', (_req, res) => {
 
 // GET /api/payments/providers — Honest live/unconfigured status (no secret leakage)
 app.get('/api/payments/providers', (_req, res) => {
+  const cfg = getServerPaymentConfig();
   const providers = PAYMENT_PROVIDERS.map((p) => {
     const status = getProviderConfigStatus(p.id);
     return {
@@ -189,11 +203,17 @@ app.get('/api/payments/providers', (_req, res) => {
       region: p.region,
       currencies: p.currencies,
       description: p.description,
+      planned: Boolean(p.planned),
       mode: status.mode,
-      configured: status.configured,
+      configured: cfg.paymentsEnabled && status.configured,
     };
   });
-  res.json({ providers });
+  res.json({
+    paymentMode: cfg.paymentMode,
+    paymentsEnabled: cfg.paymentsEnabled,
+    commissionPct: cfg.commissionPct,
+    providers,
+  });
 });
 
 const calculateSchema = z.object({
@@ -203,7 +223,8 @@ const calculateSchema = z.object({
   tier: z.enum(['STANDARD', 'EARLY_BIRD', 'VIP']),
   earlyBirdDiscountPct: z.number().int().min(0).max(80).optional(),
   couponDiscountPct: z.number().int().min(0).max(100).optional(),
-  commissionPct: z.number().int().min(0).max(50).default(10),
+  commissionPct: z.number().int().min(0).max(50).optional(),
+  eventType: z.enum(['HACKATHON', 'VOLUNTEERING']).optional(),
 });
 
 app.post('/api/payments/calculate', (req, res) => {
@@ -212,6 +233,7 @@ app.post('/api/payments/calculate', (req, res) => {
     res.status(400).json({ error: 'Invalid pricing parameters' });
     return;
   }
+  const serverCfg = getServerPaymentConfig();
   const {
     baseFeeMinor,
     sourceCurrency,
@@ -219,9 +241,10 @@ app.post('/api/payments/calculate', (req, res) => {
     tier,
     earlyBirdDiscountPct,
     couponDiscountPct,
-    commissionPct,
+    eventType,
   } = parsed.data;
 
+  // Always use authoritative server commission setting (default 4%, 0% for free/volunteering)
   const breakdown = calculateRegistrationPrice({
     baseFeeMinor,
     sourceCurrency: sourceCurrency as CurrencyCode,
@@ -229,10 +252,11 @@ app.post('/api/payments/calculate', (req, res) => {
     tier,
     earlyBirdDiscountPct,
     couponDiscountPct: couponDiscountPct || 0,
-    commissionPct,
+    commissionPct: serverCfg.commissionPct,
+    eventType: eventType || 'HACKATHON',
   });
 
-  res.json({ breakdown });
+  res.json({ breakdown, commissionPct: serverCfg.commissionPct, paymentMode: serverCfg.paymentMode });
 });
 
 const checkoutSchema = z.object({
@@ -244,17 +268,18 @@ const checkoutSchema = z.object({
   participationType: z.enum(['INDIVIDUAL', 'TEAM']),
   earlyBirdDiscountPct: z.number().int().min(0).max(80).optional(),
   couponCode: z.string().max(40).optional(),
-  provider: z.enum(['STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']),
-  commissionPct: z.number().int().min(0).max(50).default(10),
+  provider: z.enum(['GLOBAL_PAY', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']),
+  eventType: z.enum(['HACKATHON', 'VOLUNTEERING']).optional(),
 });
 
-// POST /api/payments/checkout — Refuses to fake paid checkout when provider is unconfigured
+// POST /api/payments/checkout — Refuses to fake paid checkout when payments are disabled or provider is unconfigured
 app.post('/api/payments/checkout', requireFirebaseAuth, (req: AuthedRequest, res) => {
   const parsed = checkoutSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid checkout request' });
     return;
   }
+  const serverCfg = getServerPaymentConfig();
   const data = parsed.data;
   const breakdown = calculateRegistrationPrice({
     baseFeeMinor: data.baseFeeMinor,
@@ -263,7 +288,8 @@ app.post('/api/payments/checkout', requireFirebaseAuth, (req: AuthedRequest, res
     tier: data.tier,
     earlyBirdDiscountPct: data.earlyBirdDiscountPct,
     couponDiscountPct: 0,
-    commissionPct: data.commissionPct,
+    commissionPct: serverCfg.commissionPct,
+    eventType: data.eventType || 'HACKATHON',
   });
 
   const idempotencyKey = buildIdempotencyKey(
@@ -282,6 +308,15 @@ app.post('/api/payments/checkout', requireFirebaseAuth, (req: AuthedRequest, res
       invoiceNumber,
       idempotencyKey,
       breakdown,
+    });
+    return;
+  }
+
+  if (!serverCfg.paymentsEnabled) {
+    res.status(503).json({
+      error: 'PAYMENTS_DISABLED',
+      paymentMode: serverCfg.paymentMode,
+      message: 'Онлайн-оплата скоро появится',
     });
     return;
   }
@@ -307,7 +342,7 @@ app.post('/api/payments/checkout', requireFirebaseAuth, (req: AuthedRequest, res
 // POST /api/payments/webhook/:provider — Signature-verified, idempotent webhook endpoint
 app.post('/api/payments/webhook/:provider', (req: AuthedRequest, res) => {
   const rawProvider = String(req.params.provider || '').toUpperCase();
-  if (!['STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM'].includes(rawProvider)) {
+  if (!['GLOBAL_PAY', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM'].includes(rawProvider)) {
     res.status(400).json({ error: 'Unsupported payment provider' });
     return;
   }
@@ -370,7 +405,7 @@ app.post('/api/payments/webhook/:provider', (req: AuthedRequest, res) => {
 app.post('/api/payments/refund', requireFirebaseAuth, async (req: AuthedRequest, res) => {
   const schema = z.object({
     paymentId: z.string().min(1).max(128),
-    provider: z.enum(['STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']),
+    provider: z.enum(['GLOBAL_PAY', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']),
     currentStatus: z.enum([
       'PENDING',
       'PROCESSING',

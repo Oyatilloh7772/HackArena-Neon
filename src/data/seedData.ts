@@ -564,7 +564,7 @@ export const INITIAL_AUDIT_LOGS: AuditLogItem[] = [
 
 export const INITIAL_SETTINGS: PlatformSettings = {
   platformName: 'HackArena',
-  commissionPct: 10,
+  commissionPct: 4,
   defaultCurrency: 'USD',
   maintenanceMode: false,
   allowRegistrations: true,

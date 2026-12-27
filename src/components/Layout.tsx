@@ -37,6 +37,7 @@ export function AppHeader() {
   const navItems = [
     { to: '/', label: pickText(lang, { ru: 'Главная', en: 'Home', uz: 'Bosh sahifa' }) },
     { to: '/hackathons', label: t.nav.hackathons },
+    { to: '/volunteering', label: pickText(lang, { ru: 'Волонтёрство', en: 'Volunteering', uz: 'Volontyorlik' }) },
     { to: '/categories', label: t.nav.categories },
     { to: '/teams', label: pickText(lang, { ru: 'Команды', en: 'Teams', uz: 'Jamoalar' }) },
     { to: '/leaderboard', label: t.nav.leaderboard },
@@ -406,6 +407,9 @@ export function AppFooter() {
             <div className="flex flex-col space-y-2 text-sm text-[#B9B5CC]">
               <Link to="/hackathons" className="hover:text-[#00F0FF] transition-colors">
                 {t.nav.hackathons}
+              </Link>
+              <Link to="/volunteering" className="hover:text-[#00E5A0] transition-colors">
+                {pickText(lang, { ru: 'Волонтёрство', en: 'Volunteering', uz: 'Volontyorlik' })}
               </Link>
               <Link to="/categories" className="hover:text-[#00F0FF] transition-colors">
                 {t.nav.categories}

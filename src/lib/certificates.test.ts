@@ -12,8 +12,8 @@ import {
 } from './certificates.ts';
 import { generateCertificatePdfBytes } from './certificatePdf.ts';
 
-test('supports all 11 required international certificate types', () => {
-  assert.equal(CERTIFICATE_TYPES.length, 11);
+test('supports all 13 required international certificate types including volunteering', () => {
+  assert.equal(CERTIFICATE_TYPES.length, 13);
   const ids = new Set(CERTIFICATE_TYPES.map((t) => t.id));
   for (const required of [
     'PARTICIPATION',
@@ -27,6 +27,8 @@ test('supports all 11 required international certificate types', () => {
     'MENTOR',
     'JUDGE',
     'ORGANIZER',
+    'VOLUNTEER',
+    'APPRECIATION',
   ]) {
     assert.equal(ids.has(required as (typeof CERTIFICATE_TYPES)[number]['id']), true);
   }

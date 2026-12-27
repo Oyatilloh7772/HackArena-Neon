@@ -18,6 +18,21 @@ export type HackathonStatus =
 
 export type HackathonDifficulty = 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
 
+export type EventType = 'HACKATHON' | 'VOLUNTEERING';
+
+export interface PublicProfileSettings {
+  isPublic?: boolean;
+  showBio?: boolean;
+  showSkills?: boolean;
+  showLinks?: boolean;
+  showHackathons?: boolean;
+  showVolunteering?: boolean;
+  showHours?: boolean;
+  showCertificates?: boolean;
+  showProjects?: boolean;
+  showAchievements?: boolean;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -36,6 +51,7 @@ export interface UserProfile {
   portfolioUrl?: string;
   skills?: string[];
   favorites?: string[];
+  publicProfileSettings?: PublicProfileSettings;
   createdAt: string;
   updatedAt: string;
 }
@@ -115,6 +131,17 @@ export interface Hackathon {
   certificateIssueDate?: string;
   verifiedDuration?: string;
   city?: string;
+  // Volunteering extensions (backward-compatible optional fields)
+  eventType?: EventType;
+  volunteerCategory?: string;
+  requirements?: string;
+  minAge?: number;
+  address?: string;
+  volunteerHours?: number;
+  responsibilities?: string;
+  participationTerms?: string;
+  contactInfo?: string;
+  autoCloseRegistration?: boolean;
   featured: boolean;
   createdAt: string;
   updatedAt: string;
@@ -159,6 +186,13 @@ export interface RegistrationRecord {
   reservationId?: string;
   reservationExpiresAt?: string;
   waitlistPromoted?: boolean;
+  eventType?: EventType;
+  commissionPctApplied?: number;
+  attendedVerified?: boolean;
+  verifiedHours?: number;
+  hoursVerifiedAt?: string;
+  hoursVerifiedBy?: string;
+  completedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -168,13 +202,15 @@ export interface PaymentRecord {
   userId: string;
   hackathonId: string;
   hackathonTitle: string;
+  organizerId?: string;
   registrationId: string;
   invoiceNumber: string;
   provider: PaymentProvider;
-  mode: 'SANDBOX' | 'LIVE';
+  mode: 'SANDBOX' | 'TEST' | 'LIVE';
   currency: CurrencyCode;
   grossMinor: number;
   discountMinor: number;
+  commissionPctApplied?: number;
   commissionMinor: number;
   netMinor: number;
   status: PaymentStatus;
@@ -291,17 +327,55 @@ export interface CouponItem {
   expiresAt: string;
 }
 
+export interface PayoutHistoryEntry {
+  status: PayoutItem['status'];
+  actorId: string;
+  actorEmail?: string;
+  note?: string;
+  transactionNumber?: string;
+  createdAt: string;
+}
+
 export interface PayoutItem {
   id: string;
   organizerId: string;
   organizerName: string;
   currency: CurrencyCode;
   amountMinor: number;
-  status: 'PENDING' | 'APPROVED' | 'PAID' | 'REJECTED';
+  mode?: 'TEST' | 'LIVE';
+  status: 'PENDING' | 'APPROVED' | 'PROCESSING' | 'PAID' | 'REJECTED' | 'CANCELLED';
   method: string;
   reference: string;
+  transactionNumber?: string;
+  rejectionReason?: string;
+  payoutDetailsSummary?: string;
+  statusHistory?: PayoutHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FinancialLedgerEntry {
+  id: string;
+  eventType:
+    | 'PAYMENT_SUCCEEDED'
+    | 'PAYMENT_REFUNDED'
+    | 'PAYOUT_REQUESTED'
+    | 'PAYOUT_APPROVED'
+    | 'PAYOUT_PROCESSING'
+    | 'PAYOUT_PAID'
+    | 'PAYOUT_REJECTED'
+    | 'PAYOUT_CANCELLED'
+    | 'COMMISSION_UPDATED';
+  mode: 'TEST' | 'LIVE';
+  actorId: string;
+  actorEmail: string;
+  organizerId?: string;
+  referenceId: string;
+  currency: CurrencyCode;
+  amountMinor: number;
+  commissionPctApplied?: number;
+  details: string;
+  createdAt: string;
 }
 
 export interface PlatformSettings {
@@ -352,6 +426,8 @@ export type CertificateType =
   | 'COMPLETION'
   | 'ACHIEVEMENT'
   | 'EXCELLENCE'
+  | 'VOLUNTEER'
+  | 'APPRECIATION'
   | 'FIRST_PLACE'
   | 'SECOND_PLACE'
   | 'THIRD_PLACE'

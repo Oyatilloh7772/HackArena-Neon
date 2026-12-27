@@ -15,9 +15,11 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  ExternalLink,
   FileText,
   FolderGit2,
   Heart,
+  HeartHandshake,
   LayoutDashboard,
   LogOut,
   MessageSquare,
@@ -56,7 +58,8 @@ import {
   getSubmissionStatusLabel,
   pickText,
 } from '../lib/i18nHelpers.ts';
-import type { LanguageCode, SubmissionRecord, TeamRecord } from '../types/hackarena.ts';
+import { computeVerifiedVolunteerTotals } from '../lib/volunteering.ts';
+import type { LanguageCode, PublicProfileSettings, SubmissionRecord, TeamRecord } from '../types/hackarena.ts';
 
 export function UserDashboard({ subPath }: { subPath: string }) {
   const { t, lang, setLang } = useI18n();
@@ -163,6 +166,7 @@ export function UserDashboard({ subPath }: { subPath: string }) {
     { to: '/dashboard', label: pickText(lang, { ru: 'Обзор', en: 'Overview', uz: 'Umumiy' }), icon: <LayoutDashboard className="w-4 h-4" /> },
     { to: '/dashboard/profile', label: pickText(lang, { ru: 'Мой профиль', en: 'My Profile', uz: 'Profilim' }), icon: <User className="w-4 h-4" /> },
     { to: '/dashboard/hackathons', label: pickText(lang, { ru: 'Мои хакатоны', en: 'My Hackathons', uz: 'Xakatonlarim' }), icon: <Calendar className="w-4 h-4" /> },
+    { to: '/dashboard/volunteering', label: pickText(lang, { ru: 'Моё волонтёрство', en: 'My Volunteering', uz: 'Volontyorligim' }), icon: <HeartHandshake className="w-4 h-4" /> },
     { to: '/dashboard/certificates', label: pickText(lang, { ru: 'Мои сертификаты', en: 'My Certificates', uz: 'Sertifikatlarim' }), icon: <Award className="w-4 h-4" /> },
     { to: '/dashboard/teams', label: pickText(lang, { ru: 'Мои команды', en: 'My Teams', uz: 'Jamoalarim' }), icon: <Users className="w-4 h-4" /> },
     { to: '/dashboard/projects', label: pickText(lang, { ru: 'Мои проекты', en: 'My Projects', uz: 'Loyihalarim' }), icon: <FolderGit2 className="w-4 h-4" /> },
@@ -174,6 +178,22 @@ export function UserDashboard({ subPath }: { subPath: string }) {
     { to: '/dashboard/notifications', label: pickText(lang, { ru: 'Уведомления', en: 'Notifications', uz: 'Bildirishnomalar' }), icon: <Bell className="w-4 h-4" /> },
     { to: '/dashboard/settings', label: pickText(lang, { ru: 'Настройки', en: 'Settings', uz: 'Sozlamalar' }), icon: <Settings className="w-4 h-4" /> },
   ];
+
+  const volunteerRegs = useMemo(
+    () =>
+      registrations.filter((r) => {
+        if (r.eventType === 'VOLUNTEERING') return true;
+        return hackathons.find((h) => h.id === r.hackathonId)?.eventType === 'VOLUNTEERING';
+      }),
+    [registrations, hackathons],
+  );
+  const volunteerTotals = useMemo(
+    () =>
+      computeVerifiedVolunteerTotals(
+        volunteerRegs.map((r) => ({ ...r, eventType: 'VOLUNTEERING' as const })),
+      ),
+    [volunteerRegs],
+  );
 
   // --- Profile state ---
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
@@ -187,6 +207,19 @@ export function UserDashboard({ subPath }: { subPath: string }) {
   const [telegram, setTelegram] = useState(profile?.telegram || '');
   const [linkedin, setLinkedin] = useState(profile?.linkedin || '');
   const [portfolioUrl, setPortfolioUrl] = useState(profile?.portfolioUrl || '');
+  const [privacySettings, setPrivacySettings] = useState<PublicProfileSettings>({
+    isPublic: true,
+    showBio: true,
+    showSkills: true,
+    showLinks: true,
+    showHackathons: true,
+    showVolunteering: true,
+    showHours: true,
+    showCertificates: true,
+    showProjects: true,
+    showAchievements: true,
+    ...(profile?.publicProfileSettings || {}),
+  });
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
@@ -202,6 +235,9 @@ export function UserDashboard({ subPath }: { subPath: string }) {
     setTelegram(profile.telegram || '');
     setLinkedin(profile.linkedin || '');
     setPortfolioUrl(profile.portfolioUrl || '');
+    if (profile.publicProfileSettings) {
+      setPrivacySettings((prev) => ({ ...prev, ...profile.publicProfileSettings }));
+    }
   }, [profile]);
 
   // --- Team state ---
@@ -594,6 +630,7 @@ export function UserDashboard({ subPath }: { subPath: string }) {
                 telegram: telegram.trim(),
                 linkedin: linkedin.trim(),
                 portfolioUrl: portfolioUrl.trim(),
+                publicProfileSettings: privacySettings,
                 language: lang,
               });
               if (res.ok) {
@@ -739,6 +776,78 @@ export function UserDashboard({ subPath }: { subPath: string }) {
               })}
             </p>
 
+            {/* Публичный профиль и настройки приватности */}
+            <div className="rounded-xl border border-[#00E5A0]/30 bg-[#0D0918] p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-sm font-bold text-[#00E5A0] uppercase tracking-wider">
+                    {pickText(lang, { ru: 'Публичное портфолио', en: 'Public Portfolio', uz: 'Ochiq portfolio' })}
+                  </h2>
+                  <p className="text-xs text-[#B9B5CC] mt-0.5">
+                    {pickText(lang, {
+                      ru: 'Email, телефон и платёжные данные никогда не показываются на публичной странице.',
+                      en: 'Email, phone, and payment details are never exposed publicly.',
+                      uz: 'Email, telefon va to‘lov ma’lumotlari hech qachon ko‘rsatilmaydi.',
+                    })}
+                  </p>
+                </div>
+                {username.trim().replace(/^@/, '') && (
+                  <div className="flex items-center gap-2">
+                    <Link
+                      to={`/profile/${encodeURIComponent(username.trim().replace(/^@/, ''))}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#00E5A0]/40 bg-[#00E5A0]/10 text-[#00E5A0] text-xs font-semibold hover:bg-[#00E5A0]/20 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      {pickText(lang, { ru: 'Открыть', en: 'Open', uz: 'Ochish' })}
+                    </Link>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/profile/${encodeURIComponent(username.trim().replace(/^@/, ''))}`;
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          showToast(pickText(lang, { ru: 'Ссылка скопирована!', en: 'Link copied!', uz: 'Havola nusxalandi!' }), 'success');
+                        } catch {
+                          showToast(url, 'info');
+                        }
+                      }}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {pickText(lang, { ru: 'Поделиться', en: 'Share', uz: 'Ulashish' })}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-white">
+                {([
+                  ['isPublic', pickText(lang, { ru: 'Профиль доступен по ссылке', en: 'Profile is public', uz: 'Profil ochiq' })],
+                  ['showBio', pickText(lang, { ru: 'Показывать описание (био)', en: 'Show bio', uz: 'Bio ko‘rsatish' })],
+                  ['showSkills', pickText(lang, { ru: 'Показывать навыки', en: 'Show skills', uz: 'Ko‘nikmalar' })],
+                  ['showLinks', pickText(lang, { ru: 'Показывать ссылки', en: 'Show links', uz: 'Havolalar' })],
+                  ['showHackathons', pickText(lang, { ru: 'Показывать хакатоны', en: 'Show hackathons', uz: 'Xakatonlar' })],
+                  ['showVolunteering', pickText(lang, { ru: 'Показывать волонтёрство', en: 'Show volunteering', uz: 'Volontyorlik' })],
+                  ['showHours', pickText(lang, { ru: 'Показывать часы волонтёрства', en: 'Show verified hours', uz: 'Soatlar' })],
+                  ['showCertificates', pickText(lang, { ru: 'Показывать сертификаты', en: 'Show certificates', uz: 'Sertifikatlar' })],
+                  ['showProjects', pickText(lang, { ru: 'Показывать проекты', en: 'Show projects', uz: 'Loyihalar' })],
+                ] as const).map(([key, label]) => (
+                  <label key={key} className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={privacySettings[key] !== false}
+                      onChange={(e) =>
+                        setPrivacySettings((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="accent-[#00E5A0]"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
             <div className="flex justify-end">
               <Button type="submit" loading={savingProfile}>
                 {t.common.save}
@@ -832,6 +941,119 @@ export function UserDashboard({ subPath }: { subPath: string }) {
               </div>
             </Card>
           )}
+        </div>
+      )}
+
+      {section === 'volunteering' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-white">
+                {pickText(lang, { ru: 'Моё волонтёрство', en: 'My Volunteering', uz: 'Volontyorligim' })}
+              </h1>
+              <p className="text-xs text-[#B9B5CC] mt-1">
+                {pickText(lang, {
+                  ru: 'Бесплатное участие (комиссия платформы 0%) с подтверждением часов и сертификатами.',
+                  en: 'Free participation (0% platform fee) with verified hours and certificates.',
+                  uz: '0% komissiya, tasdiqlangan soatlar va sertifikatlar.',
+                })}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to="/volunteering"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#00E5A0] text-[#070710] text-xs font-bold hover:brightness-110 transition"
+              >
+                <HeartHandshake className="w-4 h-4" />
+                {pickText(lang, { ru: 'Каталог волонтёрства', en: 'Browse Volunteering', uz: 'Volontyorlik katalogi' })}
+              </Link>
+              <Link
+                to="/dashboard/certificates"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-white/20 text-white text-xs font-semibold hover:border-[#00F0FF]/50 transition"
+              >
+                <Award className="w-4 h-4" />
+                {pickText(lang, { ru: 'Сертификаты', en: 'Certificates', uz: 'Sertifikatlar' })}
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Card className="p-5 border-[#00E5A0]/30">
+              <div className="text-xs text-[#B9B5CC]">
+                {pickText(lang, { ru: 'Активных заявок', en: 'Active Applications', uz: 'Faol arizalar' })}
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#00F0FF] mt-1.5 tabular-nums">
+                {volunteerTotals.activeApplications}
+              </div>
+            </Card>
+            <Card className="p-5 border-[#00E5A0]/30">
+              <div className="text-xs text-[#B9B5CC]">
+                {pickText(lang, { ru: 'Завершённых мероприятий', en: 'Completed Events', uz: 'Yakunlangan tadbirlar' })}
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#FF008A] mt-1.5 tabular-nums">
+                {volunteerTotals.completedEvents}
+              </div>
+            </Card>
+            <Card className="p-5 border-[#00E5A0]/40 bg-[#00E5A0]/5">
+              <div className="text-xs text-[#B9B5CC]">
+                {pickText(lang, { ru: 'Подтверждённых часов', en: 'Verified Hours', uz: 'Tasdiqlangan soatlar' })}
+              </div>
+              <div className="font-mono text-2xl font-bold text-[#00E5A0] mt-1.5 tabular-nums">
+                {volunteerTotals.totalHours} {pickText(lang, { ru: 'ч.', en: 'h', uz: 'soat' })}
+              </div>
+            </Card>
+          </div>
+
+          <DataTable
+            rows={volunteerRegs}
+            emptyTitle={pickText(lang, { ru: 'Вы ещё не участвовали в волонтёрских мероприятиях', en: 'No volunteering records yet', uz: "Hali volontyorlik yozuvlari yo‘q" })}
+            emptyDescription={pickText(lang, {
+              ru: 'Выберите акцию в разделе «Волонтёрство» и подайте заявку — команда и проект не требуются.',
+              en: 'Join an event in the Volunteering catalog — no team or project needed.',
+              uz: 'Volontyorlik katalogidan tadbir tanlang — jamoa shart emas.',
+            })}
+            emptyAction={
+              <Link to="/volunteering" className="inline-flex items-center px-4 py-2 rounded-lg bg-[#00E5A0] text-[#070710] text-xs font-bold">
+                {pickText(lang, { ru: 'Найти мероприятие', en: 'Find Event', uz: 'Tadbir topish' })}
+              </Link>
+            }
+            columns={[
+              {
+                key: 'event',
+                header: pickText(lang, { ru: 'Мероприятие', en: 'Event', uz: 'Tadbir' }),
+                render: (r) => <span className="font-semibold text-white">{r.hackathonTitle}</span>,
+              },
+              {
+                key: 'status',
+                header: pickText(lang, { ru: 'Статус', en: 'Status', uz: 'Holat' }),
+                render: (r) => (
+                  <Badge tone={r.status === 'CONFIRMED' ? 'success' : r.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}>
+                    {r.status}
+                  </Badge>
+                ),
+              },
+              {
+                key: 'attendance',
+                header: pickText(lang, { ru: 'Участие', en: 'Attendance', uz: 'Ishtirok' }),
+                render: (r) =>
+                  r.attendedVerified ? (
+                    <Badge tone="success">{pickText(lang, { ru: 'Подтверждено', en: 'Verified', uz: 'Tasdiqlangan' })}</Badge>
+                  ) : (
+                    <span className="text-xs text-[#B9B5CC]">{pickText(lang, { ru: 'Ожидает', en: 'Pending', uz: 'Kutilmoqda' })}</span>
+                  ),
+              },
+              {
+                key: 'hours',
+                header: pickText(lang, { ru: 'Часы', en: 'Hours', uz: 'Soatlar' }),
+                align: 'right',
+                render: (r) => (
+                  <span className="font-mono font-bold text-[#00E5A0] tabular-nums">
+                    {r.attendedVerified ? `${r.verifiedHours ?? 0} ${pickText(lang, { ru: 'ч.', en: 'h', uz: 'soat' })}` : '—'}
+                  </span>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 

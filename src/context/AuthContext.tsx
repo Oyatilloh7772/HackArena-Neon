@@ -51,6 +51,7 @@ interface AuthContextValue {
         | 'linkedin'
         | 'portfolioUrl'
         | 'skills'
+        | 'publicProfileSettings'
         | 'language'
       >
     >,
@@ -73,6 +74,10 @@ function readExtendedProfile(uid: string): Partial<UserProfile> {
       telegram: typeof parsed.telegram === 'string' ? parsed.telegram : '',
       linkedin: typeof parsed.linkedin === 'string' ? parsed.linkedin : '',
       portfolioUrl: typeof parsed.portfolioUrl === 'string' ? parsed.portfolioUrl : '',
+      publicProfileSettings:
+        parsed.publicProfileSettings && typeof parsed.publicProfileSettings === 'object'
+          ? parsed.publicProfileSettings
+          : undefined,
     };
   } catch {
     return {};
@@ -87,6 +92,7 @@ function saveExtendedProfile(uid: string, ext: Partial<UserProfile>) {
       telegram: ext.telegram || '',
       linkedin: ext.linkedin || '',
       portfolioUrl: ext.portfolioUrl || '',
+      publicProfileSettings: ext.publicProfileSettings || undefined,
     };
     window.localStorage.setItem(`${EXTENDED_PROFILE_PREFIX}${uid}`, JSON.stringify(clean));
   } catch {
@@ -311,6 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         | 'linkedin'
         | 'portfolioUrl'
         | 'skills'
+        | 'publicProfileSettings'
         | 'language'
       >
     >,
@@ -334,6 +341,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       telegram: patch.telegram ?? profile?.telegram ?? '',
       linkedin: patch.linkedin ?? profile?.linkedin ?? '',
       portfolioUrl: patch.portfolioUrl ?? profile?.portfolioUrl ?? '',
+      publicProfileSettings: patch.publicProfileSettings ?? profile?.publicProfileSettings,
     };
 
     try {

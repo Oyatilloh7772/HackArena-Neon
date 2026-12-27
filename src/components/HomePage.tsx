@@ -4,6 +4,7 @@ import {
   Calendar,
   ChevronDown,
   Code2,
+  HeartHandshake,
   Rocket,
   Shield,
   Sparkles,
@@ -90,9 +91,9 @@ export function HomePage() {
   const organizers = Array.from(organizerMap.values()).slice(0, 6);
 
   const heroTitleText = pickText(lang, {
-    ru: 'ХАКАТОНЫ ДЛЯ РАЗРАБОТЧИКОВ',
-    en: 'HACKATHONS FOR DEVELOPERS',
-    uz: 'DASTURCHILAR UCHUN XAKATONLAR',
+    ru: 'СОЗДАВАЙ. СОРЕВНУЙСЯ. МЕНЯЙ МИР.',
+    en: 'BUILD. COMPETE. CHANGE THE WORLD.',
+    uz: 'YARATING. BELLASHING. DUNYONI O‘ZGARTIRING.',
   });
 
   const howSteps = [
@@ -249,27 +250,27 @@ export function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-center">
             {/* Left Copy */}
             <div className="lg:col-span-7 relative z-10 space-y-6 reveal-in">
-              <div className="inline-flex items-center gap-2.5 text-[11px] sm:text-xs font-mono uppercase tracking-[0.16em] text-[#00F0FF]">
-                <span className="text-[#FF008C] font-bold">///</span>
+              <div className="inline-flex items-center gap-2.5 text-[11px] sm:text-xs font-mono uppercase tracking-[0.16em] text-[#00E5FF]">
+                <span className="text-[#FF008A] font-bold">///</span>
                 {pickText(lang, {
-                  ru: 'Международная платформа хакатонов',
-                  en: 'International Hackathon Platform',
-                  uz: 'Xalqaro xakaton platformasi',
+                  ru: 'Платформа хакатонов и волонтёрства',
+                  en: 'Hackathons & Volunteering Platform',
+                  uz: 'Xakaton va volontyorlik platformasi',
                 })}
               </div>
 
               <h1
                 data-text={heroTitleText}
-                className="neon-hero-title text-[2.35rem] sm:text-5xl md:text-6xl lg:text-[4.15rem] max-w-2xl"
+                className="neon-hero-title text-[2.2rem] sm:text-5xl md:text-[3.4rem] lg:text-[3.8rem] max-w-2xl text-balance"
               >
                 {heroTitleText}
               </h1>
 
               <p className="text-base sm:text-lg text-[#B9B5CC] max-w-xl leading-relaxed">
                 {pickText(lang, {
-                  ru: 'Создавай проекты, находи команду, участвуй в соревнованиях и выигрывай призы.',
-                  en: 'Build projects, find a team, compete globally, and win prizes.',
-                  uz: 'Loyihalar yarating, jamoa toping, musobaqalarda qatnashing va sovrinlar yuting.',
+                  ru: 'Участвуй в хакатонах, становись волонтёром, находи единомышленников и собирай достижения для своего будущего.',
+                  en: 'Join hackathons, volunteer for real causes, meet teammates, and build verified achievements for your future.',
+                  uz: 'Xakatonlarda qatnashing, volontyor bo‘ling, hamfikrlar toping va kelajagingiz uchun yutuqlarni jamlang.',
                 })}
               </p>
 
@@ -286,14 +287,14 @@ export function HomePage() {
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
                 <Link
-                  to="/teams"
-                  className="neon-btn-secondary inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm sm:text-base font-bold rounded-lg whitespace-nowrap"
+                  to="/volunteering"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm sm:text-base font-bold rounded-lg whitespace-nowrap bg-[#00E5A0]/15 border border-[#00E5A0]/60 text-[#00E5A0] hover:bg-[#00E5A0]/25 transition-colors"
                 >
-                  <Users className="w-4 h-4" aria-hidden="true" />
+                  <HeartHandshake className="w-4 h-4" aria-hidden="true" />
                   {pickText(lang, {
-                    ru: 'Найти команду',
-                    en: 'Find a team',
-                    uz: 'Jamoa topish',
+                    ru: 'Волонтёрство',
+                    en: 'Volunteering',
+                    uz: 'Volontyorlik',
                   })}
                 </Link>
               </div>
@@ -315,6 +316,75 @@ export function HomePage() {
               />
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Two Primary Directions: Hackathons & Volunteering */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Link
+            to="/hackathons"
+            className="group rounded-2xl p-7 bg-[#101020] border border-[#FF008A]/35 hover:border-[#FF008A]/80 transition-colors flex flex-col justify-between gap-5"
+          >
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-[#FF008A]">
+                <Code2 className="w-4 h-4" />
+                <span>{pickText(lang, { ru: 'Технологии и команды', en: 'Tech & Teams', uz: 'Texnologiya va jamoalar' })}</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold italic text-white group-hover:text-[#00E5FF] transition-colors">
+                {pickText(lang, { ru: 'Хакатоны', en: 'Hackathons', uz: 'Xakatonlar' })}
+              </h2>
+              <p className="text-sm text-[#B9B5CC] leading-relaxed">
+                {pickText(lang, {
+                  ru: 'Собирай команду, решай реальные задачи, отправляй проекты и получай оценки жюри и призы.',
+                  en: 'Build a squad, ship real solutions, get scored by judges, and win prizes.',
+                  uz: 'Jamoa tuzing, amaliy loyihalar yarating, hakamlar bahosi va sovrinlarga ega bo‘ling.',
+                })}
+              </p>
+            </div>
+            <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
+              <span className="font-mono text-[#00E5FF] tabular-nums">
+                {hackathons.filter((h) => h.eventType !== 'VOLUNTEERING').length}{' '}
+                {pickText(lang, { ru: 'мероприятий', en: 'events', uz: 'tadbir' })}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                {pickText(lang, { ru: 'Открыть каталог', en: 'Browse', uz: 'Ochish' })}
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </span>
+            </div>
+          </Link>
+
+          <Link
+            to="/volunteering"
+            className="group rounded-2xl p-7 bg-[#101020] border border-[#00E5A0]/35 hover:border-[#00E5A0]/80 transition-colors flex flex-col justify-between gap-5"
+          >
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-[#00E5A0]">
+                <HeartHandshake className="w-4 h-4" />
+                <span>{pickText(lang, { ru: 'Бесплатно · Комиссия 0%', en: 'Free · 0% fee', uz: 'Bepul · 0% komissiya' })}</span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold italic text-white group-hover:text-[#00E5A0] transition-colors">
+                {pickText(lang, { ru: 'Волонтёрство', en: 'Volunteering', uz: 'Volontyorlik' })}
+              </h2>
+              <p className="text-sm text-[#B9B5CC] leading-relaxed">
+                {pickText(lang, {
+                  ru: 'Участвуй в экологических, образовательных, культурных и социальных проектах — без команды и проекта, с подтверждёнными часами и сертификатами.',
+                  en: 'Join ecology, education, culture, and social aid initiatives with verified hours and certificates.',
+                  uz: 'Ekologiya, ta’lim, madaniyat va ijtimoiy loyihalarda qatnashib, tasdiqlangan soatlar va sertifikat oling.',
+                })}
+              </p>
+            </div>
+            <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs">
+              <span className="font-mono text-[#00E5A0] tabular-nums">
+                {hackathons.filter((h) => h.eventType === 'VOLUNTEERING').length}{' '}
+                {pickText(lang, { ru: 'мероприятий', en: 'events', uz: 'tadbir' })}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                {pickText(lang, { ru: 'Стать волонтёром', en: 'Explore', uz: "Ko‘rish" })}
+                <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+              </span>
+            </div>
+          </Link>
         </div>
       </section>
 

@@ -447,97 +447,167 @@ interface ProviderState {
 }
 
 export function PricingPage() {
-  const { settings } = useData();
+  const { settings, systemCapabilities } = useData();
   const { lang } = useI18n();
   const [providers, setProviders] = useState<ProviderState[]>([]);
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false);
 
   useEffect(() => {
     fetch('/api/payments/providers')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.providers) setProviders(data.providers);
+        if (typeof data?.paymentsEnabled === 'boolean') setPaymentsEnabled(data.paymentsEnabled);
       })
       .catch(() => {});
   }, []);
 
+  const feePct = systemCapabilities?.commissionPct ?? settings.commissionPct ?? 4;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-10">
       <div className="max-w-2xl space-y-2">
-        <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-[#00F0FF]">
-          <span className="text-[#FF008C]">///</span>
+        <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-[0.14em] text-[#00E5FF]">
+          <span className="text-[#FF008A]">///</span>
           {pickText(lang, { ru: 'Тарифы и оплата', en: 'Pricing & Payments', uz: 'Tariflar va to‘lov' })}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl font-extrabold italic text-white">
           {pickText(lang, {
-            ru: 'Прозрачные условия платформы',
-            en: 'Transparent Platform Fees',
-            uz: 'Shaffof platforma shartlari',
+            ru: 'Прозрачные тарифы HackArena',
+            en: 'Transparent HackArena Fees',
+            uz: 'Shaffof HackArena tariflari',
           })}
         </h1>
         <p className="text-[#B9B5CC]">
           {pickText(lang, {
-            ru: 'Бесплатные события не облагаются комиссией. Коммерческие условия платных событий настраиваются администратором и подключаются после верификации платёжных провайдеров.',
-            en: 'Free events carry no platform fee. Paid event fees are configured by administrators and enabled after payment provider credentials are connected.',
-            uz: 'Bepul tadbirlar uchun komissiya yo‘q. Pullik tadbirlar shartlari administrator tomonidan sozlanadi va provayder kalitlari ulangach yoqiladi.',
+            ru: 'Все финансовые расчёты выполняются на сервере в целых единицах (тийин/центы), без ошибок округления.',
+            en: 'All fee calculations run on the server using exact integer minor units.',
+            uz: 'Barcha hisob-kitoblar serverda butun birliklarda amalga oshiriladi.',
           })}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      {!paymentsEnabled && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-5 py-4 text-sm text-amber-100 flex items-center gap-3">
+          <ShieldCheck className="w-5 h-5 text-amber-300 shrink-0" />
+          <span>
+            {pickText(lang, {
+              ru: 'Онлайн-оплата скоро появится. Бесплатные хакатоны и волонтёрские мероприятия доступны прямо сейчас.',
+              en: 'Online payments are coming soon. Free hackathons and volunteering events are available right now.',
+              uz: 'Onlayn to‘lov tez kunda ishga tushadi. Bepul xakaton va volontyorlik tadbirlari hozir mavjud.',
+            })}
+          </span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card hover accent="cyan" className="p-6 space-y-4">
-          <Badge tone="success">
-            {pickText(lang, { ru: 'Доступно сейчас', en: 'Available now', uz: 'Hozir mavjud' })}
-          </Badge>
+          <div className="text-xs font-medium text-[#00E5FF]">
+            {pickText(lang, { ru: 'Для сообществ и вузов', en: 'For communities & universities', uz: 'Hamjamiyatlar uchun' })}
+          </div>
           <h2 className="font-display text-2xl font-bold text-white">
-            {pickText(lang, { ru: 'Бесплатные хакатоны', en: 'Free Community Events', uz: 'Bepul xakatonlar' })}
+            {pickText(lang, { ru: 'Бесплатные хакатоны', en: 'Free Hackathons', uz: 'Bepul xakatonlar' })}
           </h2>
-          <div className="font-mono text-4xl font-bold text-[#00F0FF]">0%</div>
+          <div className="font-mono text-4xl font-bold text-[#00E5FF]">0%</div>
           <p className="text-sm text-[#B9B5CC] leading-relaxed">
             {pickText(lang, {
-              ru: 'Регистрация участников без платёжной системы, создание команд, приём проектов, судейство по 4 критериям и таблица лидеров.',
-              en: 'Participant registration without payment gateway, team management, project submissions, 4-rubric judging, and leaderboard.',
-              uz: 'To‘lov tizimisiz ro‘yxatdan o‘tish, jamoalar, loyihalar qabuli, hakamlar bahosi va reyting jadvali.',
+              ru: 'Регистрация участников, ограничение мест, лист ожидания, команды, проекты, судейство и сертификаты.',
+              en: 'Registration, capacity limits, waitlist, teams, submissions, judging, and certificates.',
+              uz: 'Ro‘yxatdan o‘tish, joy limiti, navbat, jamoalar, loyihalar, hakamlik va sertifikatlar.',
+            })}
+          </p>
+        </Card>
+
+        <Card hover accent="cyan" className="p-6 space-y-4 border-[#00E5A0]/35">
+          <div className="text-xs font-medium text-[#00E5A0]">
+            {pickText(lang, { ru: 'Для социальных инициатив', en: 'For social impact', uz: 'Ijtimoiy tashabbuslar uchun' })}
+          </div>
+          <h2 className="font-display text-2xl font-bold text-white">
+            {pickText(lang, { ru: 'Волонтёрство', en: 'Volunteering', uz: 'Volontyorlik' })}
+          </h2>
+          <div className="font-mono text-4xl font-bold text-[#00E5A0]">0%</div>
+          <p className="text-sm text-[#B9B5CC] leading-relaxed">
+            {pickText(lang, {
+              ru: 'Всегда бесплатно для участников. Учёт подтверждённых часов, заявки без команд и волонтёрские сертификаты.',
+              en: 'Always free for participants. Verified volunteer hours, solo sign-ups, and volunteer certificates.',
+              uz: 'Ishtirokchilar uchun doimo bepul. Tasdiqlangan soatlar va volontyorlik sertifikatlari.',
             })}
           </p>
         </Card>
 
         <Card hover accent="pink" className="p-6 space-y-4">
-          <Badge tone="purple">
-            {pickText(lang, { ru: 'Текущая комиссия в настройках', en: 'Current setting', uz: 'Joriy sozlama' })}
-          </Badge>
+          <div className="text-xs font-medium text-[#FF008A]">
+            {pickText(lang, { ru: 'Для коммерческих событий', en: 'For paid events', uz: 'Pullik tadbirlar uchun' })}
+          </div>
           <h2 className="font-display text-2xl font-bold text-white">
-            {pickText(lang, { ru: 'Платные регистрации', en: 'Paid Registrations', uz: 'Pullik ro‘yxatdan o‘tish' })}
+            {pickText(lang, { ru: 'Платные хакатоны', en: 'Paid Hackathons', uz: 'Pullik xakatonlar' })}
           </h2>
-          <div className="font-mono text-4xl font-bold text-[#FF008C]">{settings.commissionPct}%</div>
+          <div className="font-mono text-4xl font-bold text-[#FF008A]">{feePct}%</div>
           <p className="text-sm text-[#B9B5CC] leading-relaxed">
             {pickText(lang, {
-              ru: 'Значение комиссии берётся из настроек Firestore. Приём реальных платежей включается только при настроенных серверных ключах провайдеров.',
-              en: 'Commission rate comes from Firestore settings. Live payments activate only once merchant credentials are set on the server.',
-              uz: 'Komissiya qiymati Firestore sozlamalaridan olinadi. Haqiqiy to‘lovlar faqat server kalitlari sozlangach yoqiladi.',
+              ru: `Фиксированная комиссия платформы ${feePct}% (без учёта комиссии провайдера). Организатор получает ${100 - feePct}%.`,
+              en: `Fixed ${feePct}% platform fee (excluding payment processor fee). Organizers receive ${100 - feePct}%.`,
+              uz: `Platforma komissiyasi ${feePct}% (provayder komissiyasiz). Tashkilotchi ${100 - feePct}% oladi.`,
             })}
           </p>
         </Card>
       </div>
 
+      {/* Exact UZS Breakdown Example */}
+      <Card className="p-6 space-y-4">
+        <h2 className="font-display text-xl font-bold text-white">
+          {pickText(lang, {
+            ru: 'Пример расчёта (без комиссии платёжного провайдера)',
+            en: 'Fee Breakdown Example (before processor fee)',
+            uz: "Hisob-kitob namunasi (to‘lov provayderi komissiyasiz)",
+          })}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+          <div className="rounded-xl bg-[#070710] border border-white/10 p-4 space-y-1">
+            <div className="text-xs text-[#B9B5CC]">
+              {pickText(lang, { ru: 'Стоимость участия', en: 'Ticket price', uz: 'Ishtirok narxi' })}
+            </div>
+            <div className="font-mono text-xl font-bold text-white tabular-nums">100 000 UZS</div>
+          </div>
+          <div className="rounded-xl bg-[#070710] border border-[#FF008A]/30 p-4 space-y-1">
+            <div className="text-xs text-[#B9B5CC]">
+              {pickText(lang, { ru: `Комиссия HackArena (${feePct}%)`, en: `HackArena fee (${feePct}%)`, uz: `HackArena komissiyasi (${feePct}%)` })}
+            </div>
+            <div className="font-mono text-xl font-bold text-[#FF008A] tabular-nums">
+              {(1000 * feePct).toLocaleString('en-US').replace(/,/g, ' ')} UZS
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#070710] border border-[#00E5A0]/30 p-4 space-y-1">
+            <div className="text-xs text-[#B9B5CC]">
+              {pickText(lang, { ru: `Организатор получает (${100 - feePct}%)`, en: `Organizer receives (${100 - feePct}%)`, uz: `Tashkilotchi oladi (${100 - feePct}%)` })}
+            </div>
+            <div className="font-mono text-xl font-bold text-[#00E5A0] tabular-nums">
+              {(1000 * (100 - feePct)).toLocaleString('en-US').replace(/,/g, ' ')} UZS
+            </div>
+          </div>
+        </div>
+      </Card>
+
       {/* Honest provider integration status */}
       <div className="space-y-4">
         <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-[#00F0FF]" />
+          <ShieldCheck className="w-5 h-5 text-[#00E5FF]" />
           {pickText(lang, {
             ru: 'Статус платёжных провайдеров (UZS / USD / EUR)',
             en: 'Payment Provider Status (UZS / USD / EUR)',
             uz: 'To‘lov provayderlari holati (UZS / USD / EUR)',
           })}
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {(providers.length > 0
             ? providers
             : [
-                { id: 'STRIPE', name: 'Stripe', region: 'Global', currencies: ['USD', 'EUR'], configured: false },
-                { id: 'PAYPAL', name: 'PayPal', region: 'Global', currencies: ['USD', 'EUR'], configured: false },
+                { id: 'GLOBAL_PAY', name: 'Global Pay', region: 'Global & UZ', currencies: ['UZS', 'USD', 'EUR'], configured: false },
                 { id: 'CLICK', name: 'Click', region: 'Uzbekistan', currencies: ['UZS'], configured: false },
                 { id: 'PAYME', name: 'Payme', region: 'Uzbekistan', currencies: ['UZS'], configured: false },
                 { id: 'UZUM', name: 'Uzum Bank', region: 'Uzbekistan', currencies: ['UZS'], configured: false },
+                { id: 'STRIPE', name: 'Stripe', region: 'Global', currencies: ['USD', 'EUR'], configured: false },
+                { id: 'PAYPAL', name: 'PayPal', region: 'Global', currencies: ['USD', 'EUR'], configured: false },
               ]
           ).map((p) => (
             <Card key={p.id} className="p-4 space-y-2">
@@ -547,9 +617,9 @@ export function PricingPage() {
                 {p.configured
                   ? pickText(lang, { ru: 'Подключён', en: 'Connected', uz: 'Ulangan' })
                   : pickText(lang, {
-                      ru: 'Временно недоступно',
-                      en: 'Temporarily unavailable',
-                      uz: 'Vaqtincha mavjud emas',
+                      ru: 'Онлайн-оплата скоро появится',
+                      en: 'Coming soon',
+                      uz: 'Tez kunda',
                     })}
               </Badge>
             </Card>

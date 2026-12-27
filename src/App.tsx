@@ -53,6 +53,12 @@ const AdminDashboard = lazy(() =>
 const VerifyCertificatePage = lazy(() =>
   import('./components/VerifyCertificatePage.tsx').then((m) => ({ default: m.VerifyCertificatePage })),
 );
+const VolunteeringPage = lazy(() =>
+  import('./components/VolunteeringPage.tsx').then((m) => ({ default: m.VolunteeringPage })),
+);
+const PublicProfilePage = lazy(() =>
+  import('./components/PublicProfilePage.tsx').then((m) => ({ default: m.PublicProfilePage })),
+);
 
 function RouteLoading({ fullScreen = false }: { fullScreen?: boolean }) {
   const { lang } = useI18n();
@@ -173,6 +179,14 @@ function AppRoutes() {
     page = <AuthPage mode="forgot" />;
   } else if (cleanPath === '/verify-email') {
     page = <AuthPage mode="verify" />;
+  } else if (cleanPath === '/volunteering') {
+    page = <VolunteeringPage />;
+  } else if (cleanPath.startsWith('/profile/')) {
+    page = (
+      <PublicProfilePage
+        username={decodeURIComponent(cleanPath.slice('/profile/'.length))}
+      />
+    );
   } else if (cleanPath === '/verify') {
     page = <VerifyCertificatePage />;
   } else if (cleanPath.startsWith('/verify/')) {

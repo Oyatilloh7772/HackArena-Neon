@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { CurrencyCode } from './pricing.ts';
 
-export type PaymentProvider = 'STRIPE' | 'PAYPAL' | 'CLICK' | 'PAYME' | 'UZUM';
+export type PaymentProvider = 'GLOBAL_PAY' | 'STRIPE' | 'PAYPAL' | 'CLICK' | 'PAYME' | 'UZUM';
 export type PaymentStatus =
   | 'PENDING'
   | 'PROCESSING'
@@ -18,24 +18,19 @@ export interface ProviderDescriptor {
   currencies: CurrencyCode[];
   description: string;
   envKeysRequired: string[];
+  planned?: boolean;
 }
 
+// Payment provider descriptors — zero hardcoded URLs, keys, or fabricated credentials.
 export const PAYMENT_PROVIDERS: ProviderDescriptor[] = [
   {
-    id: 'STRIPE',
-    name: 'Stripe',
-    region: 'Global',
-    currencies: ['USD', 'EUR'],
-    description: 'International cards, Apple Pay, Google Pay',
-    envKeysRequired: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
-  },
-  {
-    id: 'PAYPAL',
-    name: 'PayPal',
-    region: 'Global',
-    currencies: ['USD', 'EUR'],
-    description: 'PayPal balance & cross-border checkout',
-    envKeysRequired: ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'],
+    id: 'GLOBAL_PAY',
+    name: 'Global Pay',
+    region: 'International & Uzbekistan',
+    currencies: ['UZS', 'USD', 'EUR'],
+    description: 'Centralized platform merchant gateway (official API contract required)',
+    envKeysRequired: ['GLOBAL_PAY_MERCHANT_ID', 'GLOBAL_PAY_SECRET_KEY', 'GLOBAL_PAY_WEBHOOK_SECRET'],
+    planned: true,
   },
   {
     id: 'CLICK',
@@ -60,6 +55,22 @@ export const PAYMENT_PROVIDERS: ProviderDescriptor[] = [
     currencies: ['UZS'],
     description: 'Uzum Bank merchant gateway integration',
     envKeysRequired: ['UZUM_MERCHANT_ID', 'UZUM_SECRET_KEY'],
+  },
+  {
+    id: 'STRIPE',
+    name: 'Stripe',
+    region: 'Global',
+    currencies: ['USD', 'EUR'],
+    description: 'International cards, Apple Pay, Google Pay',
+    envKeysRequired: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
+  },
+  {
+    id: 'PAYPAL',
+    name: 'PayPal',
+    region: 'Global',
+    currencies: ['USD', 'EUR'],
+    description: 'PayPal balance & cross-border checkout',
+    envKeysRequired: ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'],
   },
 ];
 
@@ -92,8 +103,6 @@ export function verifyHmacWebhookSignature(
   return crypto.timingSafeEqual(a, b);
 }
 
-// Uzbekistan Click merchant MD5 signature formula:
-// md5(click_trans_id + service_id + SECRET_KEY + merchant_trans_id + [merchant_prepare_id] + amount + action + sign_time)
 export function verifyClickSignature(params: {
   clickTransId: string;
   serviceId: string;
@@ -116,7 +125,6 @@ export function verifyClickSignature(params: {
   return crypto.timingSafeEqual(a, b);
 }
 
-// Allowed payment status transitions to prevent state regression or double-refunds
 const ALLOWED_TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> = {
   PENDING: ['PROCESSING', 'SUCCEEDED', 'FAILED', 'CANCELLED'],
   PROCESSING: ['SUCCEEDED', 'FAILED', 'CANCELLED'],

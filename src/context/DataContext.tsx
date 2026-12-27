@@ -24,6 +24,7 @@ import type {
   CertificateType,
   CouponItem,
   EvaluationRecord,
+  FinancialLedgerEntry,
   Hackathon,
   HackathonStatus,
   NotificationItem,
@@ -45,6 +46,9 @@ export interface SystemCapabilities {
   projectId: string;
   databaseId: string;
   publicBaseUrl: string;
+  paymentMode?: 'test' | 'live';
+  paymentsEnabled?: boolean;
+  commissionPct?: number;
 }
 
 export interface ApiResult<T = Record<string, unknown>> {
@@ -77,7 +81,7 @@ export interface IssueCertificatePayload {
 
 const DEFAULT_SETTINGS: PlatformSettings = {
   platformName: 'HackArena',
-  commissionPct: 10,
+  commissionPct: 4,
   defaultCurrency: 'USD',
   maintenanceMode: false,
   allowRegistrations: true,
@@ -115,6 +119,7 @@ interface DataContextValue {
   waitlists: WaitlistEntry[];
   certificates: CertificateRecord[];
   certificateAuditLogs: CertificateAuditLog[];
+  financialLedger: FinancialLedgerEntry[];
   systemCapabilities: SystemCapabilities | null;
   settings: PlatformSettings;
   favorites: string[];
@@ -147,7 +152,7 @@ interface DataContextValue {
       userName: string;
       userEmail: string;
       isPaid?: boolean;
-      paymentProvider?: 'FREE' | 'STRIPE' | 'PAYPAL' | 'CLICK' | 'PAYME' | 'UZUM';
+      paymentProvider?: 'FREE' | 'GLOBAL_PAY' | 'STRIPE' | 'PAYPAL' | 'CLICK' | 'PAYME' | 'UZUM';
     },
   ) => Promise<ApiResult<{ registration: RegistrationRecord; registeredCount: number; reservedCount: number; registeredTeamsCount: number }>>;
   joinWaitlistAtomic: (
@@ -186,6 +191,35 @@ interface DataContextValue {
     regId: string,
     decision: 'APPROVE' | 'REJECT',
   ) => Promise<ApiResult>;
+  verifyVolunteerHours: (
+    hackathonId: string,
+    regId: string,
+    attendedVerified: boolean,
+    verifiedHours: number,
+  ) => Promise<ApiResult>;
+  createTestPayment: (payload: {
+    hackathonId: string;
+    currency: 'USD' | 'UZS' | 'EUR';
+    tier?: 'STANDARD' | 'EARLY_BIRD' | 'VIP';
+    participationType?: 'INDIVIDUAL' | 'TEAM';
+    provider?: 'GLOBAL_PAY' | 'CLICK' | 'PAYME' | 'UZUM' | 'STRIPE' | 'PAYPAL';
+  }) => Promise<ApiResult<{ payment: PaymentRecord }>>;
+  requestPayoutAtomic: (payload: {
+    currency: 'USD' | 'UZS' | 'EUR';
+    amountMinor: number;
+    mode: 'TEST' | 'LIVE';
+    method: string;
+    payoutDetailsSummary?: string;
+  }) => Promise<ApiResult<{ payout: PayoutItem }>>;
+  updatePayoutStatusAtomic: (
+    payoutId: string,
+    payload: {
+      status: 'APPROVED' | 'PROCESSING' | 'PAID' | 'REJECTED' | 'CANCELLED';
+      transactionNumber?: string;
+      rejectionReason?: string;
+      note?: string;
+    },
+  ) => Promise<ApiResult<{ payout: PayoutItem }>>;
   issueCertificate: (payload: IssueCertificatePayload) => Promise<ApiResult<{ certificate: CertificateRecord }>>;
   bulkIssueCertificates: (
     recipients: IssueCertificatePayload[],
@@ -230,7 +264,7 @@ function safeId(prefix: string): string {
 
 // Keep Firestore write payload strictly matching rules hasOnly keys
 function pickHackathonFields(h: Hackathon) {
-  return {
+  const base: Record<string, unknown> = {
     slug: h.slug,
     title: h.title,
     tagline: h.tagline || '',
@@ -246,8 +280,8 @@ function pickHackathonFields(h: Hackathon) {
     endDate: h.endDate,
     registrationDeadline: h.registrationDeadline,
     currency: h.currency,
-    feeIndividualMinor: h.feeIndividualMinor,
-    feeTeamMinor: h.feeTeamMinor,
+    feeIndividualMinor: h.eventType === 'VOLUNTEERING' ? 0 : h.feeIndividualMinor,
+    feeTeamMinor: h.eventType === 'VOLUNTEERING' ? 0 : h.feeTeamMinor,
     earlyBirdDiscountPct: h.earlyBirdDiscountPct,
     prizePoolMinor: h.prizePoolMinor,
     maxParticipants: h.maxParticipants,
@@ -259,6 +293,31 @@ function pickHackathonFields(h: Hackathon) {
     createdAt: h.createdAt,
     updatedAt: h.updatedAt,
   };
+  const optionalKeys: Array<keyof Hackathon> = [
+    'eventType',
+    'volunteerCategory',
+    'requirements',
+    'minAge',
+    'address',
+    'city',
+    'country',
+    'volunteerHours',
+    'responsibilities',
+    'participationTerms',
+    'contactInfo',
+    'autoCloseRegistration',
+    'unlimitedParticipants',
+    'maxTeams',
+    'participationMode',
+    'registrationOpenDate',
+    'waitlistEnabled',
+    'approvalMode',
+    'reservationTtlMinutes',
+  ];
+  for (const key of optionalKeys) {
+    if (h[key] !== undefined) base[key] = h[key];
+  }
+  return base;
 }
 
 function pickTeamFields(team: TeamRecord) {
@@ -339,6 +398,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [waitlists, setWaitlists] = useState<WaitlistEntry[]>([]);
   const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
   const [certificateAuditLogs, setCertificateAuditLogs] = useState<CertificateAuditLog[]>([]);
+  const [financialLedger, setFinancialLedger] = useState<FinancialLedgerEntry[]>([]);
   const [systemCapabilities, setSystemCapabilities] = useState<SystemCapabilities | null>(null);
   const [settings, setSettings] = useState<PlatformSettings>(DEFAULT_SETTINGS);
   const [favorites, setFavorites] = useState<string[]>(() => readLocalFavorites('guest'));
@@ -448,6 +508,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setWaitlists([]);
       setCertificates([]);
       setCertificateAuditLogs([]);
+      setFinancialLedger([]);
       return;
     }
 
@@ -632,6 +693,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
         );
       } else {
         setCertificateAuditLogs([]);
+      }
+
+      // Financial Ledger (admin only; degrades cleanly if proposed rules aren't deployed)
+      if (isAdmin) {
+        tasks.push(
+          getDocs(query(collection(db, 'financialLedger'), limit(200)))
+            .then((snap) =>
+              setFinancialLedger(
+                snap.docs
+                  .map((d) => ({ id: d.id, ...(d.data() as Omit<FinancialLedgerEntry, 'id'>) }))
+                  .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')),
+              ),
+            )
+            .catch(() => setFinancialLedger([])),
+        );
+      } else {
+        setFinancialLedger([]);
       }
 
       await Promise.all(tasks);
@@ -980,6 +1058,73 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setRegistrations((prev) =>
         prev.map((r) => (r.id === regId ? { ...r, status: nextStatus } : r)),
       );
+    }
+    return res;
+  };
+
+  const verifyVolunteerHours: DataContextValue['verifyVolunteerHours'] = async (
+    hackathonId,
+    regId,
+    attendedVerified,
+    verifiedHours,
+  ) => {
+    const res = await callAuthedApi(
+      `/api/volunteering/${encodeURIComponent(hackathonId)}/registrations/${encodeURIComponent(regId)}/verify-hours`,
+      'POST',
+      { attendedVerified, verifiedHours },
+    );
+    if (res.ok) {
+      setRegistrations((prev) =>
+        prev.map((r) =>
+          r.id === regId
+            ? {
+                ...r,
+                attendedVerified,
+                checkedIn: attendedVerified ? true : r.checkedIn,
+                verifiedHours: attendedVerified ? verifiedHours : 0,
+              }
+            : r,
+        ),
+      );
+    }
+    return res;
+  };
+
+  const createTestPayment: DataContextValue['createTestPayment'] = async (payload) => {
+    const res = await callAuthedApi<{ payment: PaymentRecord }>(
+      '/api/payments/test-create',
+      'POST',
+      payload,
+    );
+    if (res.ok && res.data?.payment) {
+      setPayments((prev) => [res.data!.payment, ...prev]);
+    }
+    return res;
+  };
+
+  const requestPayoutAtomic: DataContextValue['requestPayoutAtomic'] = async (payload) => {
+    const res = await callAuthedApi<{ payout: PayoutItem }>(
+      '/api/finance/payouts',
+      'POST',
+      payload,
+    );
+    if (res.ok && res.data?.payout) {
+      setPayouts((prev) => [res.data!.payout, ...prev]);
+    }
+    return res;
+  };
+
+  const updatePayoutStatusAtomic: DataContextValue['updatePayoutStatusAtomic'] = async (
+    payoutId,
+    payload,
+  ) => {
+    const res = await callAuthedApi<{ payout: PayoutItem }>(
+      `/api/finance/payouts/${encodeURIComponent(payoutId)}/status`,
+      'POST',
+      payload,
+    );
+    if (res.ok && res.data?.payout) {
+      setPayouts((prev) => prev.map((po) => (po.id === payoutId ? res.data!.payout : po)));
     }
     return res;
   };
@@ -1559,6 +1704,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         waitlists,
         certificates,
         certificateAuditLogs,
+        financialLedger,
         systemCapabilities,
         settings,
         favorites,
@@ -1584,6 +1730,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updateHackathonCapacity,
         toggleRegistrationCheckIn,
         decideRegistrationApproval,
+        verifyVolunteerHours,
+        createTestPayment,
+        requestPayoutAtomic,
+        updatePayoutStatusAtomic,
         issueCertificate,
         bulkIssueCertificates,
         revokeCertificate,

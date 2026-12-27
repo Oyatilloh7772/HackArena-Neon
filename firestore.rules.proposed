@@ -105,7 +105,8 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Registrations — created/cancelled via server Admin SDK transactions to prevent overselling
+    // Registrations — created/cancelled & volunteer hours verified via server Admin SDK transactions
+    // Users CANNOT self-verify attendance or modify verifiedHours.
     match /registrations/{registrationId} {
       allow get, list: if isAdmin()
         || (isSignedIn() && existing().userId == request.auth.uid)
@@ -148,10 +149,22 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get, list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
-      allow create: if isValidId(paymentId) && isSignedIn() && incoming().userId == request.auth.uid;
+      allow get, list: if isAdmin()
+        || (isSignedIn() && existing().userId == request.auth.uid)
+        || (hasRole("ORGANIZER") && existing().organizerId == request.auth.uid);
+      // Users may ONLY create PENDING TEST records for themselves; SUCCEEDED/LIVE strictly via Admin SDK/webhook.
+      allow create: if isValidId(paymentId) && isSignedIn()
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().mode == 'TEST';
       allow update: if isValidId(paymentId) && isAdmin();
       allow delete: if false;
+    }
+
+    // Immutable financial audit ledger — readable by Admins only, writable strictly by server Admin SDK.
+    match /financialLedger/{entryId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /teams/{teamId} {
@@ -196,7 +209,12 @@ service cloud.firestore {
 
     match /payouts/{payoutId} {
       allow get, list: if isAdmin() || (isSignedIn() && existing().organizerId == request.auth.uid);
-      allow create: if isValidId(payoutId) && (isAdmin() || hasRole("ORGANIZER")) && incoming().organizerId == request.auth.uid;
+      allow create: if isValidId(payoutId)
+        && (isAdmin() || hasRole("ORGANIZER"))
+        && incoming().organizerId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().amountMinor is int
+        && incoming().amountMinor > 0;
       allow update, delete: if isAdmin();
     }
 

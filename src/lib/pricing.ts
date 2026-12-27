@@ -6,14 +6,30 @@ export type CurrencyCode = 'USD' | 'UZS' | 'EUR';
 export type RegistrationTier = 'STANDARD' | 'EARLY_BIRD' | 'VIP';
 export type ParticipationType = 'INDIVIDUAL' | 'TEAM';
 
+// Single source of truth for the default HackArena platform commission.
+// Free hackathons and volunteering events always use 0%.
+export const DEFAULT_PLATFORM_COMMISSION_PCT = 4;
+
+export function getEffectiveCommissionPct(params: {
+  eventType?: 'HACKATHON' | 'VOLUNTEERING';
+  isFree: boolean;
+  configuredPct?: number;
+}): number {
+  if (params.eventType === 'VOLUNTEERING' || params.isFree) return 0;
+  const raw = params.configuredPct ?? DEFAULT_PLATFORM_COMMISSION_PCT;
+  if (!Number.isFinite(raw)) return DEFAULT_PLATFORM_COMMISSION_PCT;
+  return Math.max(0, Math.min(50, Math.round(raw)));
+}
+
 export interface PriceCalculationInput {
-  baseFeeMinor: number; // In hackathon currency minor units (e.g., 4900 = $49.00)
+  baseFeeMinor: number; // In hackathon currency minor units (e.g., 10_000_000 = 100 000 UZS)
   sourceCurrency: CurrencyCode;
   targetCurrency: CurrencyCode;
   tier: RegistrationTier;
   earlyBirdDiscountPct?: number; // 0..100 integer
   couponDiscountPct?: number; // 0..100 integer
-  commissionPct: number; // 0..50 integer (platform commission percentage)
+  commissionPct?: number; // 0..50 integer (defaults to DEFAULT_PLATFORM_COMMISSION_PCT = 4)
+  eventType?: 'HACKATHON' | 'VOLUNTEERING';
 }
 
 export interface PriceBreakdown {
@@ -23,25 +39,23 @@ export interface PriceBreakdown {
   subtotalMinor: number;
   discountMinor: number;
   totalAmountMinor: number;
+  commissionPctApplied: number;
   commissionMinor: number;
   netOrganizerMinor: number;
   isFree: boolean;
 }
 
 // Fixed integer exchange ratios relative to 1 USD cent (scaled by 1_000_000 for exact integer conversion)
-// USD: 1 USD = 100 minor (cents)
-// EUR: 1 EUR = 100 minor (cents) ~ 0.92 EUR per USD
-// UZS: 1 UZS = 100 minor (tiyin) ~ 12,800 UZS per USD
 const RATE_TO_USD_MICRO: Record<CurrencyCode, bigint> = {
   USD: 1_000_000n,
-  EUR: 1_086_957n, // 1 / 0.92
-  UZS: 78n, // 1 / 12800 ~= 0.000078125
+  EUR: 1_086_957n,
+  UZS: 78n,
 };
 
 const RATE_FROM_USD_MICRO: Record<CurrencyCode, bigint> = {
   USD: 1_000_000n,
   EUR: 920_000n,
-  UZS: 12_800_000_000n, // 12,800 UZS per 1 USD (minor unit to minor unit)
+  UZS: 12_800_000_000n,
 };
 
 export function convertMinorAmount(
@@ -58,7 +72,6 @@ export function convertMinorAmount(
   const usdMicro = amt * RATE_TO_USD_MICRO[from];
   const converted = (usdMicro * RATE_FROM_USD_MICRO[to]) / 1_000_000_000_000n;
 
-  // Round UZS totals to clean 100-UZS (10_000 tiyin) increments for regional checkout clarity
   if (to === 'UZS') {
     const step = 10_000n;
     const rounded = ((converted + step / 2n) / step) * step;
@@ -75,7 +88,8 @@ export function calculateRegistrationPrice(input: PriceCalculationInput): PriceB
     tier,
     earlyBirdDiscountPct = 0,
     couponDiscountPct = 0,
-    commissionPct,
+    commissionPct = DEFAULT_PLATFORM_COMMISSION_PCT,
+    eventType = 'HACKATHON',
   } = input;
 
   if (!Number.isInteger(baseFeeMinor) || baseFeeMinor < 0) {
@@ -85,14 +99,26 @@ export function calculateRegistrationPrice(input: PriceCalculationInput): PriceB
     throw new Error('Platform commission must be between 0% and 50%.');
   }
 
+  // Volunteering events are always free for participants with 0% commission.
+  if (eventType === 'VOLUNTEERING') {
+    return {
+      currency: targetCurrency,
+      baseAmountMinor: 0,
+      tierAdjustmentMinor: 0,
+      subtotalMinor: 0,
+      discountMinor: 0,
+      totalAmountMinor: 0,
+      commissionPctApplied: 0,
+      commissionMinor: 0,
+      netOrganizerMinor: 0,
+      isFree: true,
+    };
+  }
+
   const clampedEarlyBird = Math.max(0, Math.min(80, Math.round(earlyBirdDiscountPct)));
   const clampedCoupon = Math.max(0, Math.min(100, Math.round(couponDiscountPct)));
-  const clampedCommission = Math.max(0, Math.min(50, Math.round(commissionPct)));
-
   const baseAmountMinor = convertMinorAmount(baseFeeMinor, sourceCurrency, targetCurrency);
 
-  // Tier adjustment: VIP is +50% (adds mentor office hours + fast-track judging slot),
-  // EARLY_BIRD subtracts earlyBirdDiscountPct.
   let tierAdjustmentMinor = 0;
   if (tier === 'VIP' && baseAmountMinor > 0) {
     tierAdjustmentMinor = Math.floor((baseAmountMinor * 50) / 100);
@@ -103,9 +129,17 @@ export function calculateRegistrationPrice(input: PriceCalculationInput): PriceB
   const subtotalMinor = Math.max(0, baseAmountMinor + tierAdjustmentMinor);
   const discountMinor = Math.floor((subtotalMinor * clampedCoupon) / 100);
   const totalAmountMinor = Math.max(0, subtotalMinor - discountMinor);
+  const isFree = totalAmountMinor === 0;
 
+  const commissionPctApplied = getEffectiveCommissionPct({
+    eventType,
+    isFree,
+    configuredPct: commissionPct,
+  });
+
+  // Pure integer commission calculation (e.g. 100 000 UZS -> 4 000 UZS fee / 96 000 UZS net)
   const commissionMinor =
-    totalAmountMinor === 0 ? 0 : Math.floor((totalAmountMinor * clampedCommission) / 100);
+    totalAmountMinor === 0 ? 0 : Math.floor((totalAmountMinor * commissionPctApplied) / 100);
   const netOrganizerMinor = Math.max(0, totalAmountMinor - commissionMinor);
 
   return {
@@ -115,9 +149,10 @@ export function calculateRegistrationPrice(input: PriceCalculationInput): PriceB
     subtotalMinor,
     discountMinor,
     totalAmountMinor,
+    commissionPctApplied,
     commissionMinor,
     netOrganizerMinor,
-    isFree: totalAmountMinor === 0,
+    isFree,
   };
 }
 

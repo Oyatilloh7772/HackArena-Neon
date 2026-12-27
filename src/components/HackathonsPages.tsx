@@ -555,6 +555,7 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
         earlyBirdDiscountPct: hackathon.earlyBirdDiscountPct,
         couponDiscountPct: matchedCouponPct,
         commissionPct: settings.commissionPct,
+        eventType: hackathon.eventType || 'HACKATHON',
       }),
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -624,6 +625,8 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
   const allowTeam = canRegisterParticipationMode(hackathon.participationMode, 'TEAM');
 
   const activeProvider = providers.find((p) => p.id === provider);
+  const isVolunteering = hackathon.eventType === 'VOLUNTEERING';
+  const paymentsEnabled = Boolean(systemCapabilities?.paymentsEnabled);
 
   const handleApplyCoupon = () => {
     const clean = couponInput.trim().toUpperCase();
@@ -681,13 +684,19 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
       return;
     }
 
-    if (!breakdown?.isFree) {
+    if (!isVolunteering && !breakdown?.isFree) {
       setErrorMsg(
-        pickText(lang, {
-          ru: 'Платная оплата временно недоступна: выбранный провайдер не настроен на сервере.',
-          en: 'Paid checkout is temporarily unavailable: the selected payment provider is not configured on the server.',
-          uz: 'Pullik to‘lov vaqtincha mavjud emas: tanlangan provayder serverda sozlanmagan.',
-        }),
+        systemCapabilities?.paymentsEnabled
+          ? pickText(lang, {
+              ru: 'Платная оплата временно недоступна: выбранный провайдер не настроен на сервере.',
+              en: 'Paid checkout is temporarily unavailable: the selected payment provider is not configured on the server.',
+              uz: 'Pullik to‘lov vaqtincha mavjud emas: tanlangan provayder serverda sozlanmagan.',
+            })
+          : pickText(lang, {
+              ru: 'Онлайн-оплата скоро появится. Сейчас регистрация на платные мероприятия не принимает реальные платежи.',
+              en: 'Online payments are coming soon. Paid checkout is currently disabled.',
+              uz: "Onlayn to‘lov tez orada ishga tushadi.",
+            }),
       );
       return;
     }
@@ -738,14 +747,16 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
           userEmail: participantEmail.trim() || firebaseUser.email || '',
           userName: participantName.trim() || profile?.displayName || 'Participant',
           legalNameLatin: legalNameLatin.trim() || undefined,
-          participationType,
-          teamName: participationType === 'TEAM' ? teamName.trim() : undefined,
-          tier,
-          couponCode: appliedCoupon || undefined,
-          currency: breakdown.currency,
+          participationType: isVolunteering ? 'INDIVIDUAL' : participationType,
+          teamName: !isVolunteering && participationType === 'TEAM' ? teamName.trim() : undefined,
+          tier: isVolunteering ? 'STANDARD' : tier,
+          couponCode: isVolunteering ? undefined : appliedCoupon || undefined,
+          currency: breakdown?.currency || hackathon.currency,
           baseAmountMinor: 0,
           discountMinor: 0,
           commissionMinor: 0,
+          commissionPctApplied: 0,
+          eventType: hackathon.eventType || 'HACKATHON',
           totalAmountMinor: 0,
           netOrganizerMinor: 0,
           paymentProvider: 'FREE',
@@ -897,12 +908,36 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: t.common.prizePool, value: formatMoney(hackathon.prizePoolMinor, hackathon.currency), accent: 'text-[#00F0FF]' },
-              { label: t.common.deadline, value: formatShortDate(hackathon.registrationDeadline, lang), accent: 'text-white' },
-              { label: t.common.participants, value: `${hackathon.registeredCount}/${hackathon.maxParticipants}`, accent: 'text-[#FF008C]' },
-              { label: t.common.teamSize, value: `${hackathon.minTeamSize}–${hackathon.maxTeamSize}`, accent: 'text-white' },
-            ].map((item) => (
+            {(isVolunteering
+              ? [
+                  {
+                    label: pickText(lang, { ru: 'Стоимость', en: 'Fee', uz: 'Narx' }),
+                    value: pickText(lang, { ru: 'Бесплатно (0%)', en: 'Free (0%)', uz: 'Bepul (0%)' }),
+                    accent: 'text-[#00E5A0]',
+                  },
+                  { label: t.common.deadline, value: formatShortDate(hackathon.registrationDeadline, lang), accent: 'text-white' },
+                  {
+                    label: pickText(lang, { ru: 'Волонтёров', en: 'Volunteers', uz: 'Volontyorlar' }),
+                    value: hackathon.unlimitedParticipants ? `${hackathon.registeredCount}/∞` : `${hackathon.registeredCount}/${hackathon.maxParticipants}`,
+                    accent: 'text-[#00E5A0]',
+                  },
+                  {
+                    label: pickText(lang, { ru: 'Часов опыта', en: 'Hours', uz: 'Soatlar' }),
+                    value: `${hackathon.volunteerHours ?? 0} ${pickText(lang, { ru: 'ч.', en: 'h', uz: 'soat' })}`,
+                    accent: 'text-[#00E5FF]',
+                  },
+                ]
+              : [
+                  { label: t.common.prizePool, value: formatMoney(hackathon.prizePoolMinor, hackathon.currency), accent: 'text-[#00F0FF]' },
+                  { label: t.common.deadline, value: formatShortDate(hackathon.registrationDeadline, lang), accent: 'text-white' },
+                  {
+                    label: t.common.participants,
+                    value: hackathon.unlimitedParticipants ? `${hackathon.registeredCount}/∞` : `${hackathon.registeredCount}/${hackathon.maxParticipants}`,
+                    accent: 'text-[#FF008C]',
+                  },
+                  { label: t.common.teamSize, value: `${hackathon.minTeamSize}–${hackathon.maxTeamSize}`, accent: 'text-white' },
+                ]
+            ).map((item) => (
               <Card key={item.label} className="p-4">
                 <div className="text-[11px] text-[#B9B5CC]">{item.label}</div>
                 <div className={`font-mono text-sm font-bold mt-1 tabular-nums ${item.accent}`}>
@@ -916,6 +951,52 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
             <h2 className="font-display text-xl font-bold text-white">{t.hackathons.overviewHeading}</h2>
             <p className="text-sm text-[#B9B5CC] leading-relaxed whitespace-pre-line">{hackathon.description}</p>
           </Card>
+
+          {isVolunteering && (
+            <Card className="p-6 space-y-4 border-[#00E5A0]/30">
+              <h2 className="font-display text-xl font-bold text-[#00E5A0]">
+                {pickText(lang, { ru: 'Информация для волонтёров', en: 'Volunteer Details', uz: 'Volontyorlar uchun ma’lumot' })}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-[#B9B5CC]">
+                {hackathon.minAge ? (
+                  <div>
+                    <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Минимальный возраст', en: 'Min age', uz: 'Minimal yosh' })}</div>
+                    <div className="text-white font-semibold mt-0.5">{hackathon.minAge}+</div>
+                  </div>
+                ) : null}
+                {hackathon.address ? (
+                  <div>
+                    <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Адрес проведения', en: 'Address', uz: 'Manzil' })}</div>
+                    <div className="text-white mt-0.5">{hackathon.address}</div>
+                  </div>
+                ) : null}
+                {hackathon.contactInfo ? (
+                  <div>
+                    <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Контакты', en: 'Contacts', uz: 'Aloqa' })}</div>
+                    <div className="text-[#00E5A0] mt-0.5 font-mono text-xs">{hackathon.contactInfo}</div>
+                  </div>
+                ) : null}
+              </div>
+              {hackathon.requirements && (
+                <div>
+                  <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Требования', en: 'Requirements', uz: 'Talablar' })}</div>
+                  <p className="text-sm text-[#B9B5CC] mt-1 whitespace-pre-line">{hackathon.requirements}</p>
+                </div>
+              )}
+              {hackathon.responsibilities && (
+                <div>
+                  <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Обязанности', en: 'Responsibilities', uz: 'Vazifalar' })}</div>
+                  <p className="text-sm text-[#B9B5CC] mt-1 whitespace-pre-line">{hackathon.responsibilities}</p>
+                </div>
+              )}
+              {hackathon.participationTerms && (
+                <div>
+                  <div className="text-xs font-mono text-white/60 uppercase">{pickText(lang, { ru: 'Условия участия', en: 'Terms', uz: 'Shartlar' })}</div>
+                  <p className="text-sm text-[#B9B5CC] mt-1 whitespace-pre-line">{hackathon.participationTerms}</p>
+                </div>
+              )}
+            </Card>
+          )}
 
           <Card className="p-6 space-y-3">
             <h2 className="font-display text-xl font-bold text-white">{t.hackathons.rulesHeading}</h2>
@@ -1086,28 +1167,32 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#0D0918] border border-[#8B5CF6]/20 rounded-lg">
-                <button
-                  type="button"
-                  disabled={!allowIndividual}
-                  onClick={() => setParticipationType('INDIVIDUAL')}
-                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                    participationType === 'INDIVIDUAL' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
-                  }`}
-                >
-                  {t.hackathons.individual}
-                </button>
-                <button
-                  type="button"
-                  disabled={!allowTeam}
-                  onClick={() => setParticipationType('TEAM')}
-                  className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                    participationType === 'TEAM' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
-                  }`}
-                >
-                  {t.hackathons.team}
-                </button>
-              </div>
+              {!isVolunteering && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-[#0D0918] border border-[#8B5CF6]/20 rounded-lg">
+                    <button
+                      type="button"
+                      disabled={!allowIndividual}
+                      onClick={() => setParticipationType('INDIVIDUAL')}
+                      className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        participationType === 'INDIVIDUAL' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
+                      }`}
+                    >
+                      {t.hackathons.individual}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!allowTeam}
+                      onClick={() => setParticipationType('TEAM')}
+                      className={`py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                        participationType === 'TEAM' ? 'bg-[#FF008C] text-white' : 'text-[#B9B5CC]'
+                      }`}
+                    >
+                      {t.hackathons.team}
+                    </button>
+                  </div>
+                </>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
@@ -1136,7 +1221,7 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 placeholder="Alisher Karimov"
               />
 
-              {participationType === 'TEAM' && (
+              {!isVolunteering && participationType === 'TEAM' && (
                 <Input
                   label={pickText(lang, { ru: 'Название команды', en: 'Team Name', uz: 'Jamoa nomi' })}
                   required
@@ -1145,117 +1230,134 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 />
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <Select
-                  label={pickText(lang, { ru: 'Тариф', en: 'Tier', uz: 'Tarif' })}
-                  value={tier}
-                  onChange={(e) => setTier(e.target.value as RegistrationTier)}
-                >
-                  <option value="STANDARD">{t.hackathons.tierStandard}</option>
-                  <option value="EARLY_BIRD">{t.hackathons.tierEarlyBird}</option>
-                  <option value="VIP">{t.hackathons.tierVip}</option>
-                </Select>
-                <Select
-                  label={t.hackathons.currencyLabel}
-                  value={currency}
-                  onChange={(e) => {
-                    const next = e.target.value as CurrencyCode;
-                    setCurrency(next);
-                    if (next === 'UZS' && (provider === 'STRIPE' || provider === 'PAYPAL')) setProvider('PAYME');
-                    else if (next !== 'UZS' && (provider === 'CLICK' || provider === 'PAYME' || provider === 'UZUM')) {
-                      setProvider('STRIPE');
-                    }
-                  }}
-                >
-                  <option value="USD">USD ($)</option>
-                  <option value="EUR">EUR (€)</option>
-                  <option value="UZS">UZS</option>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex gap-2">
-                  <Input
-                    value={couponInput}
-                    onChange={(e) => setCouponInput(e.target.value)}
-                    placeholder={t.hackathons.couponPlaceholder}
-                    className="uppercase"
-                  />
-                  <Button variant="outline" size="md" onClick={handleApplyCoupon}>
-                    {t.common.apply}
-                  </Button>
-                </div>
-                {couponFeedback && <p className="text-xs text-[#00F0FF]">{couponFeedback}</p>}
-              </div>
-
-              {breakdown && !breakdown.isFree && (
-                <div className="space-y-2.5">
-                  <div className="text-xs text-[#B9B5CC]">{t.hackathons.paymentMethod}</div>
-                  <div className="grid grid-cols-1 gap-2">
-                    {providers
-                      .filter((p) => p.currencies.includes(currency))
-                      .map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setProvider(p.id)}
-                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                            provider === p.id
-                              ? 'border-[#00F0FF] bg-[#00F0FF]/10 text-white'
-                              : 'border-[#8B5CF6]/20 bg-[#0D0918] text-[#B9B5CC]'
-                          }`}
-                        >
-                          <div>
-                            <div className="text-sm font-semibold text-white">{p.name}</div>
-                            <div className="text-[11px] text-[#B9B5CC]">{p.description}</div>
-                          </div>
-                          <Badge tone={p.configured ? 'success' : 'warning'}>
-                            {p.configured
-                              ? t.common.liveMode
-                              : pickText(lang, {
-                                  ru: 'Временно недоступно',
-                                  en: 'Unavailable',
-                                  uz: 'Vaqtincha mavjud emas',
-                                })}
-                          </Badge>
-                        </button>
-                      ))}
+              {!isVolunteering && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Select
+                      label={pickText(lang, { ru: 'Тариф', en: 'Tier', uz: 'Tarif' })}
+                      value={tier}
+                      onChange={(e) => setTier(e.target.value as RegistrationTier)}
+                    >
+                      <option value="STANDARD">{t.hackathons.tierStandard}</option>
+                      <option value="EARLY_BIRD">{t.hackathons.tierEarlyBird}</option>
+                      <option value="VIP">{t.hackathons.tierVip}</option>
+                    </Select>
+                    <Select
+                      label={t.hackathons.currencyLabel}
+                      value={currency}
+                      onChange={(e) => {
+                        const next = e.target.value as CurrencyCode;
+                        setCurrency(next);
+                        if (next === 'UZS' && (provider === 'STRIPE' || provider === 'PAYPAL')) setProvider('PAYME');
+                        else if (next !== 'UZS' && (provider === 'CLICK' || provider === 'PAYME' || provider === 'UZUM')) {
+                          setProvider('STRIPE');
+                        }
+                      }}
+                    >
+                      <option value="USD">USD ($)</option>
+                      <option value="EUR">EUR (€)</option>
+                      <option value="UZS">UZS</option>
+                    </Select>
                   </div>
-                  {activeProvider && !activeProvider.configured && (
-                    <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-3 py-2.5 text-xs text-amber-200 flex items-start gap-2">
-                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        {pickText(lang, {
-                          ru: `Провайдер ${activeProvider.name} ещё не настроен на сервере. Фейковые платежи отключены — оплата временно недоступна.`,
-                          en: `${activeProvider.name} is not configured on the server yet. Mock payments are disabled.`,
-                          uz: `${activeProvider.name} serverda hali sozlanmagan. To‘lov vaqtincha mavjud emas.`,
-                        })}
-                      </span>
+
+                  <div className="space-y-1.5">
+                    <div className="flex gap-2">
+                      <Input
+                        value={couponInput}
+                        onChange={(e) => setCouponInput(e.target.value)}
+                        placeholder={t.hackathons.couponPlaceholder}
+                        className="uppercase"
+                      />
+                      <Button variant="outline" size="md" onClick={handleApplyCoupon}>
+                        {t.common.apply}
+                      </Button>
+                    </div>
+                    {couponFeedback && <p className="text-xs text-[#00F0FF]">{couponFeedback}</p>}
+                  </div>
+
+                  {breakdown && !breakdown.isFree && (
+                    <div className="space-y-2.5">
+                      {!paymentsEnabled && (
+                        <div className="rounded-lg bg-[#794BFF]/15 border border-[#794BFF]/45 px-3.5 py-3 text-xs text-white flex items-start gap-2">
+                          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#00E5FF]" />
+                          <div>
+                            <div className="font-semibold text-[#00E5FF]">
+                              {pickText(lang, {
+                                ru: 'Онлайн-оплата скоро появится',
+                                en: 'Online payments coming soon',
+                                uz: 'Onlayn to‘lov tez orada ishga tushadi',
+                              })}
+                            </div>
+                            <p className="text-[#B9B5CC] mt-0.5">
+                              {pickText(lang, {
+                                ru: 'Платёжный шлюз работает в тестовом режиме. Реальные списания отключены.',
+                                en: 'Payments are currently in TEST mode. Real charges are disabled.',
+                                uz: 'To‘lov tizimi TEST rejimida. Haqiqiy yechib olish o‘chirilgan.',
+                              })}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                      <div className="text-xs text-[#B9B5CC]">{t.hackathons.paymentMethod}</div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {providers
+                          .filter((p) => p.currencies.includes(currency))
+                          .map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setProvider(p.id)}
+                              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                                provider === p.id
+                                  ? 'border-[#00F0FF] bg-[#00F0FF]/10 text-white'
+                                  : 'border-[#8B5CF6]/20 bg-[#0D0918] text-[#B9B5CC]'
+                              }`}
+                            >
+                              <div>
+                                <div className="text-sm font-semibold text-white">{p.name}</div>
+                                <div className="text-[11px] text-[#B9B5CC]">{p.description}</div>
+                              </div>
+                              <Badge tone={p.configured && paymentsEnabled ? 'success' : 'warning'}>
+                                {p.configured && paymentsEnabled
+                                  ? t.common.liveMode
+                                  : pickText(lang, {
+                                      ru: 'Скоро',
+                                      en: 'Soon',
+                                      uz: 'Tez kunda',
+                                    })}
+                              </Badge>
+                            </button>
+                          ))}
+                      </div>
                     </div>
                   )}
-                </div>
+                </>
               )}
 
               {breakdown && (
                 <div className="rounded-xl bg-[#0D0918] border border-[#8B5CF6]/20 p-4 space-y-2 text-xs">
                   <div className="flex justify-between text-[#B9B5CC]">
                     <span>{t.hackathons.basePrice}</span>
-                    <span className="font-mono text-white">{formatMoney(breakdown.baseAmountMinor, breakdown.currency)}</span>
+                    <span className="font-mono text-white">
+                      {isVolunteering ? t.common.free : formatMoney(breakdown.baseAmountMinor, breakdown.currency)}
+                    </span>
                   </div>
-                  {breakdown.discountMinor > 0 && (
+                  {!isVolunteering && breakdown.discountMinor > 0 && (
                     <div className="flex justify-between text-[#00E5A0]">
                       <span>{t.hackathons.discount}</span>
                       <span className="font-mono">-{formatMoney(breakdown.discountMinor, breakdown.currency)}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-[#B9B5CC]/80">
-                    <span>{t.hackathons.platformFee} ({settings.commissionPct}%)</span>
-                    <span className="font-mono">{formatMoney(breakdown.commissionMinor, breakdown.currency)}</span>
+                    <span>
+                      {t.hackathons.platformFee} ({isVolunteering || breakdown.isFree ? 0 : breakdown.commissionPctApplied ?? settings.commissionPct}%)
+                    </span>
+                    <span className="font-mono">{formatMoney(isVolunteering ? 0 : breakdown.commissionMinor, breakdown.currency)}</span>
                   </div>
                   <div className="pt-2 border-t border-white/10 flex justify-between text-sm font-bold text-white">
                     <span>{t.hackathons.totalDue}</span>
-                    <span className="font-mono text-[#00F0FF]">
-                      {breakdown.isFree ? t.common.free : formatMoney(breakdown.totalAmountMinor, breakdown.currency)}
+                    <span className={`font-mono ${isVolunteering ? 'text-[#00E5A0]' : 'text-[#00F0FF]'}`}>
+                      {isVolunteering || breakdown.isFree ? t.common.free : formatMoney(breakdown.totalAmountMinor, breakdown.currency)}
                     </span>
                   </div>
                 </div>
@@ -1309,7 +1411,11 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                 <Button
                   type="submit"
                   loading={submitting}
-                  disabled={deadlinePassed || capacityFull || (breakdown ? !breakdown.isFree && !activeProvider?.configured : false)}
+                  disabled={
+                    deadlinePassed ||
+                    capacityFull ||
+                    (!isVolunteering && breakdown ? !breakdown.isFree && (!paymentsEnabled || !activeProvider?.configured) : false)
+                  }
                   className="w-full"
                 >
                   {regWindow.reason === 'NOT_OPEN_YET'
@@ -1320,13 +1426,25 @@ export function HackathonDetailPage({ slug }: { slug: string }) {
                       })
                     : deadlinePassed
                       ? t.hackathons.registrationClosed
-                      : breakdown && !breakdown.isFree && !activeProvider?.configured
+                      : !isVolunteering && breakdown && !breakdown.isFree && !paymentsEnabled
                         ? pickText(lang, {
-                            ru: 'Оплата временно недоступна',
-                            en: 'Payment temporarily unavailable',
-                            uz: 'To‘lov vaqtincha mavjud emas',
+                            ru: 'Онлайн-оплата скоро появится',
+                            en: 'Online payments coming soon',
+                            uz: 'Onlayn to‘lov tez orada',
                           })
-                        : t.hackathons.completeRegistration}
+                        : !isVolunteering && breakdown && !breakdown.isFree && !activeProvider?.configured
+                          ? pickText(lang, {
+                              ru: 'Оплата временно недоступна',
+                              en: 'Payment temporarily unavailable',
+                              uz: 'To‘lov vaqtincha mavjud emas',
+                            })
+                          : isVolunteering
+                            ? pickText(lang, {
+                                ru: 'Стать волонтёром (бесплатно)',
+                                en: 'Apply as Volunteer (Free)',
+                                uz: 'Volontyor bo‘lish (bepul)',
+                              })
+                            : t.hackathons.completeRegistration}
                 </Button>
               )}
             </form>

@@ -20,16 +20,36 @@ import {
   validateLatinLegalName,
 } from '../src/lib/certificates.ts';
 import { generateCertificatePdfBytes } from '../src/lib/certificatePdf.ts';
-import { generateInvoiceNumber } from '../src/lib/pricing.ts';
+import {
+  DEFAULT_PLATFORM_COMMISSION_PCT,
+  calculateRegistrationPrice,
+  generateInvoiceNumber,
+} from '../src/lib/pricing.ts';
+import {
+  canRequestPayout,
+  canTransitionPayoutStatus,
+  computeOrganizerBalance,
+  validatePayoutTransitionPayload,
+  type FinanceMode,
+  type PayoutStatus,
+} from '../src/lib/finance.ts';
+import {
+  computeVerifiedVolunteerTotals,
+  validateVolunteerHoursInput,
+} from '../src/lib/volunteering.ts';
 import type {
   CertificateAuditLog,
   CertificateRecord,
   CertificateRequirement,
   CertificateType,
+  FinancialLedgerEntry,
   Hackathon,
+  PaymentRecord,
+  PayoutItem,
   PublicCertificateVerification,
   RegistrationRecord,
   SeatReservation,
+  UserProfile,
   WaitlistEntry,
 } from '../src/types/hackarena.ts';
 
@@ -102,12 +122,23 @@ export function registerDomainRoutes(app: Express, requireAuth: AuthMiddleware) 
   // Honest system capability check (no secret leakage)
   app.get('/api/system/capabilities', (req, res) => {
     const admin = getFirebaseAdmin();
+    const rawMode = (process.env.PAYMENT_MODE || 'test').trim().toLowerCase();
+    const paymentMode: 'test' | 'live' = rawMode === 'live' ? 'live' : 'test';
+    const paymentsEnabled = (process.env.PAYMENTS_ENABLED || 'false').trim().toLowerCase() === 'true';
+    const rawPct = Number(process.env.PLATFORM_COMMISSION_PERCENT ?? DEFAULT_PLATFORM_COMMISSION_PCT);
+    const commissionPct =
+      Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 50
+        ? Math.round(rawPct)
+        : DEFAULT_PLATFORM_COMMISSION_PCT;
     res.json({
       adminSdkConfigured: admin.configured,
       adminSdkReason: admin.reason || null,
       projectId: admin.projectId,
       databaseId: admin.databaseId,
       publicBaseUrl: getPublicBaseUrl(req),
+      paymentMode,
+      paymentsEnabled,
+      commissionPct,
     });
   });
 
@@ -123,7 +154,9 @@ export function registerDomainRoutes(app: Express, requireAuth: AuthMiddleware) 
     userName: z.string().min(1).max(120),
     userEmail: z.string().email().max(254),
     isPaid: z.boolean().default(false),
-    paymentProvider: z.enum(['FREE', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM']).default('FREE'),
+    paymentProvider: z
+      .enum(['FREE', 'GLOBAL_PAY', 'STRIPE', 'PAYPAL', 'CLICK', 'PAYME', 'UZUM'])
+      .default('FREE'),
   });
 
   app.post('/api/hackathons/:id/register', requireAuth, async (req: AuthedReq, res) => {
@@ -836,6 +869,8 @@ export function registerDomainRoutes(app: Express, requireAuth: AuthMiddleware) 
     'COMPLETION',
     'ACHIEVEMENT',
     'EXCELLENCE',
+    'VOLUNTEER',
+    'APPRECIATION',
     'FIRST_PLACE',
     'SECOND_PLACE',
     'THIRD_PLACE',
@@ -1372,4 +1407,567 @@ export function registerDomainRoutes(app: Express, requireAuth: AuthMiddleware) 
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(buf);
   });
+
+  // ==========================================================
+  // VOLUNTEERING: Attendance & Verified Hours (Organizer/Admin only)
+  // ==========================================================
+  app.post(
+    '/api/volunteering/:hackathonId/registrations/:regId/verify-hours',
+    requireAuth,
+    async (req: AuthedReq, res) => {
+      const admin = getFirebaseAdmin();
+      if (!admin.configured || !admin.db) {
+        res.status(503).json({ error: 'ADMIN_SDK_UNCONFIGURED' });
+        return;
+      }
+      const schema = z.object({
+        attendedVerified: z.boolean(),
+        verifiedHours: z.number().min(0).max(500),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'INVALID_HOURS_PAYLOAD' });
+        return;
+      }
+      const check = validateVolunteerHoursInput(parsed.data.verifiedHours);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+
+      const hackId = req.params.hackathonId;
+      const regId = req.params.regId;
+      const roleInfo = await getCallerRole(
+        admin.db,
+        req.firebaseUser!.uid,
+        req.firebaseUser!.email,
+        req.firebaseUser!.email_verified,
+      );
+
+      try {
+        const hackSnap = await admin.db.collection('hackathons').doc(hackId).get();
+        if (!hackSnap.exists) {
+          res.status(404).json({ error: 'EVENT_NOT_FOUND' });
+          return;
+        }
+        const hack = hackSnap.data() as Hackathon;
+        if (!roleInfo.isAdmin && hack.organizerId !== req.firebaseUser!.uid) {
+          res.status(403).json({ error: 'FORBIDDEN' });
+          return;
+        }
+
+        const regRef = admin.db.collection('registrations').doc(regId);
+        const regSnap = await regRef.get();
+        if (!regSnap.exists) {
+          res.status(404).json({ error: 'REGISTRATION_NOT_FOUND' });
+          return;
+        }
+        const reg = regSnap.data() as RegistrationRecord;
+        if (reg.hackathonId !== hackId) {
+          res.status(400).json({ error: 'REGISTRATION_EVENT_MISMATCH' });
+          return;
+        }
+        // Prevent self-awarding volunteer hours unless Admin
+        if (!roleInfo.isAdmin && reg.userId === req.firebaseUser!.uid) {
+          res.status(403).json({ error: 'CANNOT_SELF_VERIFY_HOURS' });
+          return;
+        }
+
+        const now = new Date().toISOString();
+        const patch = {
+          attendedVerified: parsed.data.attendedVerified,
+          checkedIn: parsed.data.attendedVerified ? true : reg.checkedIn,
+          verifiedHours: parsed.data.attendedVerified ? check.sanitized : 0,
+          hoursVerifiedAt: now,
+          hoursVerifiedBy: req.firebaseUser!.uid,
+          completedAt: parsed.data.attendedVerified ? now : null,
+          updatedAt: now,
+        };
+        await regRef.update(patch);
+
+        if (parsed.data.attendedVerified) {
+          const notifId = safeId('notif');
+          await admin.db.collection('notifications').doc(notifId).set({
+            userId: reg.userId,
+            title: 'Волонтёрские часы подтверждены',
+            message: `Подтверждено ${check.sanitized} ч. за участие в «${hack.title}».`,
+            type: 'SYSTEM',
+            read: false,
+            createdAt: now,
+          });
+        }
+
+        await admin.db.collection('auditLogs').doc(safeId('log')).set({
+          actorId: req.firebaseUser!.uid,
+          actorEmail: req.firebaseUser!.email || '',
+          action: 'VOLUNTEER_HOURS_VERIFIED',
+          targetType: 'registration',
+          targetId: regId,
+          details: `Verified ${parsed.data.attendedVerified ? check.sanitized : 0}h for ${reg.userName} at ${hack.title}.`,
+          createdAt: now,
+        });
+
+        res.json({ ok: true, registrationId: regId, ...patch });
+      } catch (err) {
+        console.error('Verify hours error:', err);
+        res.status(500).json({ error: 'VERIFY_HOURS_FAILED' });
+      }
+    },
+  );
+
+  // ==========================================================
+  // FINANCE: TEST-MODE payment creation (strictly isolated from LIVE)
+  // ==========================================================
+  app.post('/api/payments/test-create', requireAuth, async (req: AuthedReq, res) => {
+    const rawMode = (process.env.PAYMENT_MODE || 'test').trim().toLowerCase();
+    if (rawMode === 'live') {
+      res.status(403).json({ error: 'TEST_PAYMENTS_DISABLED_IN_LIVE_MODE' });
+      return;
+    }
+    const admin = getFirebaseAdmin();
+    if (!admin.configured || !admin.db) {
+      res.status(503).json({ error: 'ADMIN_SDK_UNCONFIGURED' });
+      return;
+    }
+    const schema = z.object({
+      hackathonId: z.string().min(1).max(128),
+      currency: z.enum(['USD', 'UZS', 'EUR']).default('UZS'),
+      tier: z.enum(['STANDARD', 'EARLY_BIRD', 'VIP']).default('STANDARD'),
+      participationType: z.enum(['INDIVIDUAL', 'TEAM']).default('INDIVIDUAL'),
+      provider: z.enum(['GLOBAL_PAY', 'CLICK', 'PAYME', 'UZUM', 'STRIPE', 'PAYPAL']).default('GLOBAL_PAY'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'INVALID_TEST_PAYMENT' });
+      return;
+    }
+    try {
+      const hackSnap = await admin.db.collection('hackathons').doc(parsed.data.hackathonId).get();
+      if (!hackSnap.exists) {
+        res.status(404).json({ error: 'EVENT_NOT_FOUND' });
+        return;
+      }
+      const hack = hackSnap.data() as Hackathon;
+      const baseFeeMinor =
+        parsed.data.participationType === 'TEAM' ? hack.feeTeamMinor || 0 : hack.feeIndividualMinor || 0;
+      const rawPct = Number(process.env.PLATFORM_COMMISSION_PERCENT ?? DEFAULT_PLATFORM_COMMISSION_PCT);
+      const commissionPct =
+        Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 50
+          ? Math.round(rawPct)
+          : DEFAULT_PLATFORM_COMMISSION_PCT;
+
+      const breakdown = calculateRegistrationPrice({
+        baseFeeMinor,
+        sourceCurrency: hack.currency,
+        targetCurrency: parsed.data.currency,
+        tier: parsed.data.tier,
+        earlyBirdDiscountPct: hack.earlyBirdDiscountPct || 0,
+        couponDiscountPct: 0,
+        commissionPct,
+        eventType: hack.eventType || 'HACKATHON',
+      });
+
+      if (breakdown.isFree) {
+        res.status(400).json({ error: 'EVENT_IS_FREE' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const paymentId = safeId('testpay');
+      const invoiceNumber = generateInvoiceNumber('TEST');
+      const paymentRecord: PaymentRecord = {
+        id: paymentId,
+        userId: req.firebaseUser!.uid,
+        hackathonId: hack.id,
+        hackathonTitle: hack.title,
+        organizerId: hack.organizerId,
+        registrationId: '',
+        invoiceNumber,
+        provider: parsed.data.provider,
+        mode: 'TEST',
+        currency: breakdown.currency,
+        grossMinor: breakdown.totalAmountMinor,
+        discountMinor: breakdown.discountMinor,
+        commissionPctApplied: breakdown.commissionPctApplied,
+        commissionMinor: breakdown.commissionMinor,
+        netMinor: breakdown.netOrganizerMinor,
+        status: 'SUCCEEDED',
+        externalRef: `TEST-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        idempotencyKey: crypto.randomBytes(12).toString('hex'),
+        createdAt: now,
+      };
+      const { id: _ignoreId, ...paymentPayload } = paymentRecord;
+      await admin.db.collection('payments').doc(paymentId).set(paymentPayload);
+
+      const ledgerEntry: Omit<FinancialLedgerEntry, 'id'> = {
+        eventType: 'PAYMENT_SUCCEEDED',
+        mode: 'TEST',
+        actorId: req.firebaseUser!.uid,
+        actorEmail: req.firebaseUser!.email || '',
+        organizerId: hack.organizerId,
+        referenceId: paymentId,
+        currency: breakdown.currency,
+        amountMinor: breakdown.totalAmountMinor,
+        commissionPctApplied: breakdown.commissionPctApplied,
+        details: `[TEST MODE] ${invoiceNumber} · ${hack.title} · fee ${breakdown.commissionPctApplied}% (${breakdown.commissionMinor})`,
+        createdAt: now,
+      };
+      await admin.db.collection('financialLedger').doc(safeId('fled')).set(ledgerEntry);
+
+      res.status(201).json({ ok: true, payment: paymentRecord, breakdown });
+    } catch (err) {
+      console.error('Test payment error:', err);
+      res.status(500).json({ error: 'TEST_PAYMENT_FAILED' });
+    }
+  });
+
+  // ==========================================================
+  // FINANCE: Atomic Payout Requests & Admin Approval/Paid/Reject
+  // ==========================================================
+  app.post('/api/finance/payouts', requireAuth, async (req: AuthedReq, res) => {
+    const admin = getFirebaseAdmin();
+    if (!admin.configured || !admin.db) {
+      res.status(503).json({ error: 'ADMIN_SDK_UNCONFIGURED' });
+      return;
+    }
+    const roleInfo = await getCallerRole(
+      admin.db,
+      req.firebaseUser!.uid,
+      req.firebaseUser!.email,
+      req.firebaseUser!.email_verified,
+    );
+    if (!roleInfo.isOrganizer && !roleInfo.isAdmin) {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+
+    const schema = z.object({
+      currency: z.enum(['USD', 'UZS', 'EUR']),
+      amountMinor: z.number().int().min(100),
+      mode: z.enum(['TEST', 'LIVE']).default('TEST'),
+      method: z.string().min(2).max(80),
+      payoutDetailsSummary: z.string().max(160).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'INVALID_PAYOUT_REQUEST' });
+      return;
+    }
+
+    const uid = req.firebaseUser!.uid;
+    const mode: FinanceMode = parsed.data.mode;
+
+    const db = admin.db;
+    try {
+      const result = await db.runTransaction(async (tx) => {
+        const paySnap = await tx.get(
+          db.collection('payments').where('organizerId', '==', uid),
+        );
+        const poSnap = await tx.get(
+          db.collection('payouts').where('organizerId', '==', uid),
+        );
+        const userSnap = await tx.get(db.collection('users').doc(uid));
+        const payments = paySnap.docs.map((d) => d.data() as PaymentRecord);
+        const payouts = poSnap.docs.map((d) => d.data() as PayoutItem);
+
+        const balance = computeOrganizerBalance({
+          payments,
+          payouts,
+          currency: parsed.data.currency,
+          mode,
+        });
+        const check = canRequestPayout({
+          availableMinor: balance.availableMinor,
+          requestedMinor: parsed.data.amountMinor,
+        });
+        if (!check.ok) {
+          return {
+            status: 409,
+            payload: { error: check.error, availableMinor: balance.availableMinor },
+          };
+        }
+
+        const now = new Date().toISOString();
+        const payoutId = safeId('po');
+        const userData = userSnap.exists ? (userSnap.data() as UserProfile) : null;
+        const payout: PayoutItem = {
+          id: payoutId,
+          organizerId: uid,
+          organizerName: userData?.displayName || req.firebaseUser!.email || 'Organizer',
+          currency: parsed.data.currency,
+          amountMinor: parsed.data.amountMinor,
+          mode,
+          status: 'PENDING',
+          method: parsed.data.method.trim(),
+          reference: `REQ-${Date.now().toString(36).toUpperCase()}`,
+          payoutDetailsSummary: parsed.data.payoutDetailsSummary?.trim(),
+          statusHistory: [
+            {
+              status: 'PENDING',
+              actorId: uid,
+              actorEmail: req.firebaseUser!.email || '',
+              note: 'Заявка создана, сумма зарезервирована',
+              createdAt: now,
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        };
+        const { id: _ignoreId, ...payoutDoc } = payout;
+        tx.set(db.collection('payouts').doc(payoutId), payoutDoc);
+
+        tx.set(db.collection('financialLedger').doc(safeId('fled')), {
+          eventType: 'PAYOUT_REQUESTED',
+          mode,
+          actorId: uid,
+          actorEmail: req.firebaseUser!.email || '',
+          organizerId: uid,
+          referenceId: payoutId,
+          currency: parsed.data.currency,
+          amountMinor: parsed.data.amountMinor,
+          details: `Payout requested (${payout.reference}), balance reserved.`,
+          createdAt: now,
+        });
+
+        return { status: 201, payload: { ok: true, payout } };
+      });
+
+      res.status(result.status).json(result.payload);
+    } catch (err) {
+      console.error('Payout request error:', err);
+      res.status(500).json({ error: 'PAYOUT_REQUEST_FAILED' });
+    }
+  });
+
+  app.post('/api/finance/payouts/:payoutId/status', requireAuth, async (req: AuthedReq, res) => {
+    const admin = getFirebaseAdmin();
+    if (!admin.configured || !admin.db) {
+      res.status(503).json({ error: 'ADMIN_SDK_UNCONFIGURED' });
+      return;
+    }
+    const roleInfo = await getCallerRole(
+      admin.db,
+      req.firebaseUser!.uid,
+      req.firebaseUser!.email,
+      req.firebaseUser!.email_verified,
+    );
+    if (!roleInfo.isAdmin) {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+
+    const schema = z.object({
+      status: z.enum(['APPROVED', 'PROCESSING', 'PAID', 'REJECTED', 'CANCELLED']),
+      transactionNumber: z.string().max(120).optional(),
+      rejectionReason: z.string().max(400).optional(),
+      note: z.string().max(400).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'INVALID_STATUS_UPDATE' });
+      return;
+    }
+
+    const payloadCheck = validatePayoutTransitionPayload({
+      to: parsed.data.status,
+      transactionNumber: parsed.data.transactionNumber,
+      rejectionReason: parsed.data.rejectionReason,
+    });
+    if (!payloadCheck.ok) {
+      res.status(400).json({ error: payloadCheck.error });
+      return;
+    }
+
+    const db = admin.db;
+    const payoutId = req.params.payoutId;
+    try {
+      const result = await db.runTransaction(async (tx) => {
+        const ref = db.collection('payouts').doc(payoutId);
+        const snap = await tx.get(ref);
+        if (!snap.exists) return { status: 404, payload: { error: 'PAYOUT_NOT_FOUND' } };
+        const existing = snap.data() as PayoutItem;
+
+        if (!canTransitionPayoutStatus(existing.status as PayoutStatus, parsed.data.status)) {
+          return { status: 409, payload: { error: 'INVALID_PAYOUT_TRANSITION' } };
+        }
+
+        const now = new Date().toISOString();
+        const history = [
+          ...(existing.statusHistory || []),
+          {
+            status: parsed.data.status,
+            actorId: req.firebaseUser!.uid,
+            actorEmail: req.firebaseUser!.email || '',
+            note: parsed.data.note || parsed.data.rejectionReason || undefined,
+            transactionNumber: parsed.data.transactionNumber || undefined,
+            createdAt: now,
+          },
+        ];
+
+        const patch: Partial<PayoutItem> = {
+          status: parsed.data.status,
+          statusHistory: history,
+          updatedAt: now,
+          ...(parsed.data.transactionNumber ? { transactionNumber: parsed.data.transactionNumber.trim() } : {}),
+          ...(parsed.data.rejectionReason ? { rejectionReason: parsed.data.rejectionReason.trim() } : {}),
+        };
+        tx.update(ref, patch);
+
+        tx.set(db.collection('financialLedger').doc(safeId('fled')), {
+          eventType: `PAYOUT_${parsed.data.status}` as FinancialLedgerEntry['eventType'],
+          mode: existing.mode === 'LIVE' ? 'LIVE' : 'TEST',
+          actorId: req.firebaseUser!.uid,
+          actorEmail: req.firebaseUser!.email || '',
+          organizerId: existing.organizerId,
+          referenceId: payoutId,
+          currency: existing.currency,
+          amountMinor: existing.amountMinor,
+          details:
+            parsed.data.status === 'PAID'
+              ? `Payout PAID (${existing.reference}) tx=${parsed.data.transactionNumber}`
+              : parsed.data.status === 'REJECTED'
+                ? `Payout REJECTED (${existing.reference}): ${parsed.data.rejectionReason}`
+                : `Payout moved to ${parsed.data.status} (${existing.reference})`,
+          createdAt: now,
+        });
+
+        tx.set(db.collection('notifications').doc(safeId('notif')), {
+          userId: existing.organizerId,
+          title:
+            parsed.data.status === 'PAID'
+              ? 'Выплата подтверждена'
+              : parsed.data.status === 'REJECTED'
+                ? 'Заявка на выплату отклонена'
+                : 'Статус выплаты обновлён',
+          message:
+            parsed.data.status === 'PAID'
+              ? `Заявка ${existing.reference} выплачена. № операции: ${parsed.data.transactionNumber}.`
+              : parsed.data.status === 'REJECTED'
+                ? `Заявка ${existing.reference} отклонена. Причина: ${parsed.data.rejectionReason}. Резерв возвращён на баланс.`
+                : `Заявка ${existing.reference} переведена в статус ${parsed.data.status}.`,
+          type: 'PAYMENT',
+          read: false,
+          createdAt: now,
+        });
+
+        return { status: 200, payload: { ok: true, payout: { ...existing, id: payoutId, ...patch } } };
+      });
+      res.status(result.status).json(result.payload);
+    } catch (err) {
+      console.error('Payout status update error:', err);
+      res.status(500).json({ error: 'PAYOUT_STATUS_FAILED' });
+    }
+  });
+
+  // ==========================================================
+  // PUBLIC PORTFOLIO PROFILE (/api/profiles/:username) — ZERO PII
+  // ==========================================================
+  app.get('/api/profiles/:username', async (req, res) => {
+    const admin = getFirebaseAdmin();
+    if (!admin.configured || !admin.db) {
+      res.status(503).json({ error: 'ADMIN_SDK_UNCONFIGURED' });
+      return;
+    }
+    const cleanUsername = String(req.params.username || '').trim().toLowerCase();
+    if (!cleanUsername || !/^[a-z0-9._-]{2,64}$/.test(cleanUsername)) {
+      res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+      return;
+    }
+    try {
+      let userSnap = await admin.db
+        .collection('users')
+        .where('username', '==', cleanUsername)
+        .limit(1)
+        .get();
+      if (userSnap.empty) {
+        const direct = await admin.db.collection('users').doc(req.params.username).get();
+        if (!direct.exists) {
+          res.status(404).json({ error: 'PROFILE_NOT_FOUND' });
+          return;
+        }
+        userSnap = { empty: false, docs: [direct] } as typeof userSnap;
+      }
+      const user = userSnap.docs[0].data() as UserProfile;
+      const privacy = user.publicProfileSettings || {};
+      if (privacy.isPublic === false) {
+        res.status(403).json({ error: 'PROFILE_PRIVATE' });
+        return;
+      }
+
+      const [regsSnap, certsSnap, subsSnap] = await Promise.all([
+        admin.db.collection('registrations').where('userId', '==', user.uid).limit(100).get(),
+        admin.db.collection('certificates').where('recipientUserId', '==', user.uid).limit(100).get(),
+        admin.db.collection('submissions').where('authorId', '==', user.uid).limit(50).get(),
+      ]);
+
+      const regs = regsSnap.docs.map((d) => d.data() as RegistrationRecord);
+      const certs = certsSnap.docs
+        .map((d) => d.data() as CertificateRecord)
+        .filter((c) => c.status === 'VERIFIED' && c.showInProfile !== false);
+      const subs = subsSnap.docs
+        .map((d) => d.data() as { id?: string; title: string; summary: string; hackathonTitle: string; repoUrl?: string; demoUrl?: string; status: string; averageScore: number })
+        .filter((s) => ['SUBMITTED', 'UNDER_REVIEW', 'FINALIST', 'WINNER'].includes(s.status));
+
+      const volTotals = computeVerifiedVolunteerTotals(regs);
+      const wins = subs.filter((s) => s.status === 'WINNER').length;
+      const hackathonsList = regs
+        .filter((r) => r.eventType !== 'VOLUNTEERING' && r.status !== 'CANCELLED')
+        .map((r) => ({ title: r.hackathonTitle, status: r.status, date: r.createdAt }));
+      const volunteeringList = regs
+        .filter((r) => r.eventType === 'VOLUNTEERING' && r.status !== 'CANCELLED')
+        .map((r) => ({
+          title: r.hackathonTitle,
+          verified: Boolean(r.attendedVerified),
+          hours: r.attendedVerified ? r.verifiedHours || 0 : 0,
+          date: r.createdAt,
+        }));
+
+      // Strictly zero email/phone/private tokens in public payload!
+      res.json({
+        username: user.username || cleanUsername,
+        displayName: user.displayName,
+        photoURL: user.photoURL || '',
+        country: user.country || '',
+        city: user.city || '',
+        bio: privacy.showBio === false ? '' : user.bio || '',
+        skills: privacy.showSkills === false ? [] : user.skills || [],
+        githubUrl: privacy.showLinks === false ? '' : user.githubUrl || '',
+        linkedin: privacy.showLinks === false ? '' : user.linkedin || '',
+        portfolioUrl: privacy.showLinks === false ? '' : user.portfolioUrl || '',
+        hackathons: privacy.showHackathons === false ? [] : hackathonsList,
+        winsCount: privacy.showAchievements === false ? 0 : wins,
+        volunteering: privacy.showVolunteering === false ? [] : volunteeringList,
+        verifiedHours: privacy.showHours === false ? null : volTotals.totalHours,
+        completedVolunteeringCount: volTotals.completedEvents,
+        certificates:
+          privacy.showCertificates === false
+            ? []
+            : certs.map((c) => ({
+                certificateNumber: c.certificateNumber,
+                publicVerificationId: c.publicVerificationId,
+                type: c.type,
+                hackathonTitle: c.hackathonTitle,
+                organizerName: c.organizerName,
+                verifiedDuration: c.verifiedDuration || '',
+                issueDate: c.issueDate,
+              })),
+        projects:
+          privacy.showProjects === false
+            ? []
+            : subs.map((s) => ({
+                title: s.title,
+                summary: s.summary,
+                hackathonTitle: s.hackathonTitle,
+                repoUrl: s.repoUrl || '',
+                demoUrl: s.demoUrl || '',
+                status: s.status,
+                averageScore: s.averageScore,
+              })),
+      });
+    } catch (err) {
+      console.error('Public profile error:', err);
+      res.status(500).json({ error: 'PROFILE_LOAD_FAILED' });
+    }
+  });
 }
+
